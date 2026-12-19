@@ -1,0 +1,271 @@
+// WingpostPay: one treasury, one approval, local-currency payouts, a receipt for every payment.
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { createHmac, randomBytes, randomUUID, timingSafeEqual, createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+import { extname, join, normalize, sep } from 'node:path';
+import * as gaian from './lib/gaian.js';
+import * as stellar from './lib/stellar.js';
+import { COUNTRIES, parsePayouts } from './lib/csv.js';
+
+const ROOT = fileURLToPath(new URL('./public', import.meta.url));
+const SESSION_SECRET = process.env.SESSION_SECRET || randomBytes(32).toString('hex');
+const PROD = process.env.NODE_ENV === 'production';
+const THRESHOLD = Number(process.env.APPROVAL_THRESHOLD_USDC || 500);
+const MAX_DRIFT = 0.02;
+const MAX_XLM = Number(process.env.MAX_XLM_PER_PAYOUT || 2000);
+// Two fixed roles; no user accounts (PRD non-goal).
+const USERS = ['OPERATOR', 'APPROVER']
+  .map((r) => ({ role: r.toLowerCase(), name: process.env[r + '_NAME'], password: process.env[r + '_PASSWORD'] }))
+  .filter((u) => u.name && u.password?.length >= 8);
+
+// shortcut: whole batch stored as one JSON column, split into tables if batches grow or need querying.
+const db = new DatabaseSync(process.env.DB_FILE || 'wingpostpay.db');
+db.exec('CREATE TABLE IF NOT EXISTS batch (id TEXT PRIMARY KEY, created TEXT, doc TEXT)');
+const save = (b) => db.prepare('INSERT INTO batch VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET doc=excluded.doc').run(b.id, b.createdAt, JSON.stringify(b));
+const load = (id) => { const r = db.prepare('SELECT doc FROM batch WHERE id=?').get(id); return r && JSON.parse(r.doc); };
+const all = () => db.prepare('SELECT doc FROM batch ORDER BY created DESC').all().map((r) => JSON.parse(r.doc));
+
+class Http extends Error { constructor(code, msg) { super(msg); this.code = code; } }
+const need = (cond, code, msg) => { if (!cond) throw new Http(code, msg); };
+
+/* ---------- sessions and rate limit ---------- */
+const mac = (s) => createHmac('sha256', SESSION_SECRET).update(s).digest('base64url');
+const same = (a, b) => timingSafeEqual(createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest());
+const cookie = (value, age) => `wp=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}${PROD ? '; Secure' : ''}`;
+function session(req) {
+  const [body, sig] = (/(?:^|; )wp=([^;]+)/.exec(req.headers.cookie || '')?.[1] || '').split('.');
+  if (!sig || !same(sig, mac(body))) return null;
+  const s = JSON.parse(Buffer.from(body, 'base64url'));
+  return s.exp > Date.now() ? s : null;
+}
+// shortcut: in-memory limiter, resets on restart and per instance; use a shared store if scaled out.
+const hits = new Map();
+function limit(key, max, ms) {
+  const now = Date.now(), list = (hits.get(key) || []).filter((t) => now - t < ms);
+  need(list.length < max, 429, 'Too many requests. Wait a minute and try again.');
+  if (hits.size > 10000) hits.clear();
+  hits.set(key, [...list, now]);
+}
+
+/* ---------- payout logic ---------- */
+const DONE = ['Settled', 'Failed', 'Needs review'];
+const cost = (p) => (p.usdc || 0) + (p.fee || 0);
+
+async function quoteOne(p) {
+  const q = await gaian.quote({ qrString: p.qr, amount: p.amount, chainId: 148, settlementCurrency: 'USDC', country: p.country, userId: process.env.GAIAN_USER_ID, fromAddress: (await stellar.treasury()).address });
+  const usdc = Number(q.settlementAmount);
+  const mid = await stellar.midRate(p.currency);
+  const eff = p.amount / usdc;
+  // settlementAmount is the total the treasury pays; the fee is shown, not added.
+  return { quoteId: q.quoteId, usdc, fee: Number(q.protocolFeeUsd || 0) + Number(q.tenantFeeUsd || 0), expiresAt: q.expiresAt, mid, eff, gap: mid ? ((mid - eff) / mid) * 100 : null };
+}
+
+async function quoteBatch(b) {
+  for (const p of b.payouts) {
+    try { Object.assign(p, await quoteOne(p), { error: null }); } catch (e) { Object.assign(p, { quoteId: null, usdc: null, fee: null, error: e.message }); }
+  }
+  b.totalUSDC = +b.payouts.reduce((s, p) => s + (p.usdc || 0), 0).toFixed(7);
+}
+
+async function settle(b, p) {
+  for (let i = 0; i < 40; i++) {
+    const s = await gaian.status(p.orderId);
+    if (s.status === 10) return Object.assign(p, { status: 'Settled', error: null });
+    if ([20, 21, 22].includes(s.status)) return Object.assign(p, { status: 'Failed', error: 'Gaian: ' + (s.statusLabel || 'order failed') });
+    if (i > 4) { p.status = 'Pending'; save(b); }
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  p.status = 'Pending';
+}
+
+async function runOne(b, p) {
+  try {
+    const q = await quoteOne(p); // quotes live 120 s and are single-use, so re-quote at send time
+    if (q.usdc > p.usdc * (1 + MAX_DRIFT)) return Object.assign(p, { status: 'Needs review', error: `Price moved from ${p.usdc} to ${q.usdc} USDC after approval` });
+    Object.assign(p, q);
+    const order = await gaian.order(q.quoteId, p.outcome, process.env.SOURCE_ASSET === 'XLM' ? 'XLM' : null);
+    p.orderId = order.orderId;
+    // The order is what gets signed, so bind it to the approved quote too.
+    if (!(Number(order.settlementAmount) <= q.usdc + 1e-6)) throw new Error('Refused: order amount is higher than the quote');
+    if (order.sendMax && !(Number(order.sendMax) <= MAX_XLM)) throw new Error('Refused: order wants more XLM than MAX_XLM_PER_PAYOUT');
+    const signed = await stellar.payOrder(order);
+    p.tx = signed.hash;
+    save(b); // order id and hash are on disk before money moves
+    await signed.submit();
+    let v;
+    for (let i = 0; i < 10; i++) {
+      v = await gaian.verify(p.orderId, p.tx);
+      if (v.status !== 0) break;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    if (v.status === 2) return Object.assign(p, { status: 'Failed', error: v.message || 'Gaian rejected the transfer' });
+    await settle(b, p);
+  } catch (e) {
+    const why = e.response?.data?.extras?.result_codes ? JSON.stringify(e.response.data.extras.result_codes) : e.message;
+    // Once a hash exists the money may have moved: a person has to check before any resend.
+    const safe = e.response || /^(Gaian|Treasury|Refused)/.test(why) ? why : 'Unexpected error';
+    if (safe !== why) console.error('payout failed:', why);
+    Object.assign(p, { status: p.tx ? 'Needs review' : 'Failed', error: safe });
+  }
+}
+
+async function run(b) {
+  for (const p of b.payouts) {
+    if (p.status !== 'Queued') continue; // never send Processing or Settled twice
+    p.status = 'Processing';
+    save(b);
+    await runOne(b, p);
+    save(b);
+  }
+  b.status = 'Done';
+  save(b);
+}
+
+// A restart mid-run must not resend anything.
+for (const b of all().filter((b) => b.status === 'Running')) {
+  for (const p of b.payouts) if (!DONE.includes(p.status)) Object.assign(p, { status: 'Needs review', error: 'Server restarted during the run; check the transaction before paying again' });
+  b.status = 'Done';
+  save(b);
+}
+
+const csvCell = (v) => { const s = String(v ?? ''); return `"${(/^[=+\-@\t\r]/.test(s) ? "'" : '') + s.replace(/"/g, '""')}"`; };
+const report = (b) => [
+  ['payout_id', 'name', 'country', 'local_amount', 'currency', 'usdc', 'fee_usd', 'gaian_order', 'stellar_tx', 'status', 'note'],
+  ...b.payouts.map((p) => [p.id, p.name, p.country, p.amount, p.currency, p.usdc, p.fee, p.orderId, p.tx, p.status, [p.outcome !== 'default' ? 'sandbox simulation' : 'sandbox fiat payout', p.error].filter(Boolean).join('; ')]),
+].map((r) => r.map(csvCell).join(',')).join('\r\n');
+
+/* ---------- API ---------- */
+const OUTCOMES = ['default', 'pending', 'fail', 'paidbutfailed'];
+let running = false;
+
+async function api(req, res, path, body) {
+  const ip = req.socket.remoteAddress;
+  if (path === '/api/login' && req.method === 'POST') {
+    limit('login:' + ip, 8, 60000);
+    const name = String(body.name || ''), password = String(body.password || '');
+    need(name.length <= 80 && password.length <= 128, 400, 'Name or password is too long.');
+    const u = USERS.find((u) => u.name.toLowerCase() === name.trim().toLowerCase() && same(u.password, password));
+    need(u, 401, 'Name or password is wrong.');
+    const payload = Buffer.from(JSON.stringify({ name: u.name, role: u.role, exp: Date.now() + 8 * 3600e3 })).toString('base64url');
+    res.setHeader('Set-Cookie', cookie(payload + '.' + mac(payload), 8 * 3600));
+    return { name: u.name, role: u.role };
+  }
+  if (path === '/api/logout' && req.method === 'POST') { res.setHeader('Set-Cookie', cookie('', 0)); return {}; }
+  const me = session(req);
+  need(me, 401, 'Sign in first.');
+  limit('api:' + ip, 240, 60000);
+  const operator = () => need(me.role === 'operator', 403, 'Only the payout operator can do this.');
+
+  if (path === '/api/me') return { name: me.name, role: me.role };
+  if (path === '/api/config') return { thresholdUSDC: THRESHOLD, sourceAsset: process.env.SOURCE_ASSET === 'XLM' ? 'XLM' : 'USDC' };
+  if (path === '/api/treasury') return stellar.treasury();
+  if (path === '/api/kyc') {
+    let markets = {}, error = null;
+    try { need(process.env.GAIAN_USER_ID, 500, 'GAIAN_USER_ID is not set.'); markets = (await gaian.markets(process.env.GAIAN_USER_ID)).markets; } catch (e) { error = e.message; }
+    return Object.entries(COUNTRIES).map(([country, c]) => ({ country, ...c, state: markets[country]?.status || 'UNKNOWN', error }));
+  }
+  if (path === '/api/batches' && req.method === 'GET') {
+    return all().map((b) => ({ id: b.id, createdAt: b.createdAt, uploader: b.uploader, status: b.status, totalUSDC: b.totalUSDC, approvedBy: b.approvedBy, recipients: b.payouts.length }));
+  }
+  if (path === '/api/batches' && req.method === 'POST') {
+    operator();
+    let parsed;
+    try { parsed = parsePayouts(body.csv); } catch (e) { throw new Http(400, e.message); }
+    const b = { id: 'WP-' + new Date().toISOString().slice(0, 10).replace(/-/g, '') + '-' + randomBytes(3).toString('hex'), createdAt: new Date().toISOString(), uploader: me.name, status: 'Draft', totalUSDC: 0, approvedBy: null, approvedAt: null, flags: parsed.flags, rejected: parsed.rejected,
+      payouts: parsed.payouts.map((p) => ({ id: randomUUID().slice(0, 8), ...p, status: 'Queued', outcome: 'default', error: null })) };
+    save(b);
+    return b;
+  }
+
+  const m = /^\/api\/batches\/([\w-]+)(?:\/(quote|outcome|approve|reject|run|report\.csv))?$/.exec(path);
+  need(m, 404, 'Not found.');
+  const b = load(m[1]), action = m[2];
+  need(b, 404, 'Batch not found.');
+  if (!action) return b;
+  if (action === 'report.csv') {
+    res.setHeader('Content-Disposition', `attachment; filename="${b.id}.csv"`);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    return report(b);
+  }
+  need(req.method === 'POST', 405, 'Use POST.');
+  if (action === 'quote') {
+    operator(); need(b.status === 'Draft', 409, 'Only a draft batch can be quoted.'); limit('quote:' + me.name, 10, 60000);
+    await quoteBatch(b);
+    // Reload: the batch may have been approved while quotes were in flight.
+    need(load(b.id).status === 'Draft', 409, 'The batch changed while quoting.');
+  } else if (action === 'outcome') {
+    operator(); need(b.status === 'Draft', 409, 'Outcomes are fixed once the batch is approved.');
+    const p = b.payouts.find((p) => p.id === body.payoutId);
+    need(p && OUTCOMES.includes(body.outcome), 400, 'Unknown payout or outcome.');
+    p.outcome = body.outcome;
+  } else if (action === 'approve' || action === 'reject') {
+    need(me.role === 'approver' && me.name !== b.uploader, 403, 'A second person, the approver, has to decide on this batch.');
+    need(b.status === 'Draft', 409, 'This batch was already decided.');
+    if (action === 'approve') {
+      need(b.payouts.length && !b.flags.length, 409, 'Fix the flagged rows and upload again before approving.');
+      need(b.payouts.every((p) => p.quoteId), 409, 'Every payout needs a quote first.');
+      const t = await stellar.treasury();
+      need(process.env.SOURCE_ASSET === 'XLM' || b.totalUSDC <= t.balanceUSDC, 409, `Batch total ${b.totalUSDC} USDC is higher than the treasury balance ${t.balanceUSDC}.`);
+      need(load(b.id).status === 'Draft' && JSON.stringify(load(b.id).payouts) === JSON.stringify(b.payouts), 409, 'The batch changed. Reload and check it again.');
+      Object.assign(b, { status: 'Approved', approvedBy: me.name, approvedAt: new Date().toISOString() });
+    } else b.status = 'Rejected';
+  } else {
+    operator(); need(!running, 409, 'Another batch is running.'); need(load(b.id).status === 'Approved', 409, 'The batch has to be approved first.');
+    b.status = 'Running'; save(b); running = true;
+    run(b).catch((e) => console.error('run failed:', e.message)).finally(() => { running = false; });
+    res.statusCode = 202;
+    return b;
+  }
+  save(b);
+  return b;
+}
+
+/* ---------- HTTP ---------- */
+const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.csv': 'text/csv; charset=utf-8' };
+// 'unsafe-inline' is for the pages' one-line preloader script and inline styles.
+const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
+const decode = (p) => { try { return decodeURIComponent(p); } catch { throw new Http(400, 'Bad address.'); } };
+
+export const server = createServer(async (req, res) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('Content-Security-Policy', CSP);
+  if (PROD) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+  try {
+    const path = new URL(req.url, 'http://x').pathname;
+    if (path.startsWith('/api/')) {
+      res.setHeader('Cache-Control', 'no-store');
+      let body = {};
+      if (req.method === 'POST') {
+        need((req.headers['content-type'] || '').startsWith('application/json'), 415, 'Send JSON.');
+        const chunks = []; let size = 0;
+        for await (const c of req) { size += c.length; need(size <= 16384, 413, 'Request is too large.'); chunks.push(c); }
+        try { body = JSON.parse(Buffer.concat(chunks).toString() || '{}') || {}; } catch { throw new Http(400, 'Bad JSON.'); }
+      }
+      const out = await api(req, res, path, body);
+      if (typeof out === 'string') return res.end(out);
+      res.setHeader('Content-Type', 'application/json');
+      return res.end(JSON.stringify(out));
+    }
+    const file = join(ROOT, normalize(path === '/' ? '/index.html' : decode(path)));
+    need(file.startsWith(ROOT + sep), 404, 'Not found.');
+    const data = await readFile(file).catch(() => { throw new Http(404, 'Not found.'); });
+    res.setHeader('Content-Type', TYPES[extname(file)] || 'application/octet-stream');
+    res.end(data);
+  } catch (e) {
+    if (!(e instanceof Http)) console.error(e.message);
+    res.statusCode = e.code >= 400 && e.code < 600 ? e.code : 502;
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Cache-Control', 'no-store');
+    // Upstream messages (Gaian, Horizon) help the operator; anything else stays generic.
+    res.end(JSON.stringify({ error: e instanceof Http || /^(Gaian|Treasury)/.test(e.message) ? e.message : 'Something went wrong. Try again.' }));
+  }
+});
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  if (USERS.length < 2) console.warn('Set OPERATOR_NAME/PASSWORD and APPROVER_NAME/PASSWORD in .env, or nobody can sign in.');
+  server.listen(Number(process.env.PORT || 3000), () => console.log('WingpostPay on http://localhost:' + server.address().port));
+}

@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#E9EFF3">
+<title>How it works · WingpostPay</title>
+<meta name="description" content="Pre-flight checks, quotes with the Reflector gap, the approval gate, never-sent-twice, receipts, and what is simulated.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%231A2C58'/%3E%3Cpath d='M0 26l6-6 6 6 6-6 6 6 8-8v8z' fill='%23C62F3A'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Azeret+Mono:wght@400&family=Commissioner:wght@100..900&family=Petrona:ital,wght@0,100..900;1,100..900&display=swap">
+<link rel="stylesheet" href="app.css">
+<script>try{sessionStorage.bf_seen_b||/nopre/.test(location.search)||document.documentElement.classList.add('pre')}catch(e){}</script>
+</head>
+<body data-page="product" data-mode="persuade">
+<a class="skip" href="#main">Skip to content</a>
+<main id="main">
+
+<section class="prod-lead" data-chapter="Overview" aria-labelledby="h1">
+  <div class="wrap g14">
+    <h1 id="h1" class="display">What happens to a batch, desk by desk.</h1>
+    <p class="lead">A batch crosses five desks. Each one can stop it, and each one leaves a mark you can read afterwards.</p>
+  </div>
+</section>
+
+<section class="chapter" data-chapter="Pre-flight checks" aria-labelledby="c1">
+  <div class="wrap prodgrid">
+    <div class="main">
+      <h2 id="c1" class="chap-title">Pre-flight checks run before any quote is asked for.</h2>
+      <div class="prose"><p>The server reads every row first. A broken row is rejected with the reason beside it and never becomes a payout. A duplicate is flagged and holds the batch. Nothing is sent to a quote service with a broken address.</p></div>
+      <ol class="checks4">
+        <li><span class="perf"><span class="denom denom--sm">1</span></span><div><b>Duplicates</b><p>A QR string or a name used twice in one batch is flagged. The batch cannot be approved until the CSV is corrected and uploaded again.</p></div></li><li><span class="perf"><span class="denom denom--sm">2</span></span><div><b>QR format</b><p>Each string must look like an EMV QR payload and pass its checksum before any API call.</p></div></li><li><span class="perf"><span class="denom denom--sm">3</span></span><div><b>Balance</b><p>The batch total in USDC is compared with the treasury balance. If it is higher, execution is blocked.</p></div></li><li><span class="perf"><span class="denom denom--sm">4</span></span><div><b>Approval threshold</b><p>Payouts above the threshold set on the server, 500 USDC unless changed, are pointed out for a closer look.</p></div></li>
+      </ol>
+    </div>
+    <p class="margin">A rejected row keeps its reason with the batch. Rows are never silently dropped.</p>
+  </div>
+</section>
+
+<section class="chapter" data-chapter="Quotes and the Reflector gap" aria-labelledby="c2">
+  <div class="wrap prodgrid">
+    <div class="main">
+      <h2 id="c2" class="chap-title">A quote shows the cost, and how far it sits from the market.</h2>
+      <div class="prose"><p>Gaian quotes each valid row: the USDC cost, the fee and what the recipient receives. Beside it WingpostPay sets the Reflector mid rate and the gap between the two, as a percentage.</p>
+      <p>Reflector publishes a Brazilian real rate but no Vietnamese dong rate, so VND rows say <span class="na">rate unavailable</span> and the rest of the quote still stands. Quotes expire, and the review desk counts down. At execution every payout is quoted again and held for review if the price rose more than 2%.</p></div>
+    </div>
+    <p class="margin">The gap is information, not a block.</p>
+  </div>
+</section>
+
+<section class="chapter" data-chapter="The approval gate" aria-labelledby="c3">
+  <div class="wrap prodgrid">
+    <div class="main">
+      <h2 id="c3" class="chap-title">The person who uploads cannot approve.</h2>
+      <div class="prose"><p>The approver sees the batch as a summary: who, how much, from which treasury. The server refuses an approval from the uploader or from anyone who is not the approver. Execution stays locked until the approver signs, and the name and time are stored with the batch.</p>
+      <p>There are two fixed accounts, a payout operator and an approver. There is no registration.</p></div>
+      <p style="margin-top:1.5rem"><a class="btn btn--ghost" href="approve.html">See the approval desk</a></p>
+    </div>
+    <p class="margin">The approver can also reject a draft batch.</p>
+  </div>
+</section>
+
+<section class="chapter" data-chapter="Never sent twice" aria-labelledby="c4">
+  <div class="wrap prodgrid">
+    <div class="main">
+      <h2 id="c4" class="chap-title">A payout is never sent twice.</h2>
+      <div class="prose"><p>Each payout is its own order and runs four sub-steps: the Gaian order, a transfer signed with the treasury's Stellar testnet key, Gaian's verification of that transaction, then a status poll. The order id and transaction hash are saved before money moves. Only queued payouts are sent, and after a restart an unfinished one is held for a person to check. Fystack MPC signing is not integrated yet.</p></div>
+      <ul class="pcols cols">
+        <li data-mark="Queued"></li>
+        <li data-mark="Processing"></li><li data-mark="Settled"></li><li data-mark="Pending"></li><li data-mark="Failed"></li><li data-mark="Needs review"></li>
+      </ul>
+    </div>
+    <p class="margin">Six statuses, always shown as a mark and a word, never colour alone.</p>
+  </div>
+</section>
+
+<section class="chapter" data-chapter="Receipts" aria-labelledby="c5">
+  <div class="wrap prodgrid">
+    <div class="main">
+      <h2 id="c5" class="chap-title">Every payout comes back with a receipt.</h2>
+      <div class="prose"><p>The report lists each payout with its Gaian order id, its Stellar transaction hash and a link to the testnet explorer, and the approver. The whole report exports as a CSV, and a single receipt prints on its own page.</p></div>
+      <p style="margin-top:1.5rem"><a class="btn btn--ghost" href="report.html">Open the report</a></p>
+    </div>
+    <p class="margin">A payout without a transaction says so, with the reason.</p>
+  </div>
+</section>
+
+<section class="chapter" data-chapter="What is simulated" aria-labelledby="c6">
+  <div class="wrap prodgrid">
+    <div class="main">
+      <h2 id="c6" class="chap-title">What is simulated, said plainly.</h2>
+      <div class="prose"><p>The transfer is a real transaction on Stellar testnet. The local payout, the fiat leg, is a <span class="sim">sandbox simulation</span> and so is any pending or failed outcome the operator chooses on the review desk. Rows with such a choice carry those words on the page, on the receipt and in the export.</p></div>
+      <p style="margin-top:1.5rem"><a class="btn" href="dashboard.html">Open the desk</a></p>
+    </div>
+  </div>
+</section>
+
+</main>
+<script src="app.js"></script>
+</body>
+</html>

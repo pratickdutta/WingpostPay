@@ -1,0 +1,24 @@
+{
+  "name": "wingpostpay",
+  "version": "1.0.0",
+  "description": "One USDC treasury, one approval, local-currency payouts.",
+  "main": "server.js",
+  "directories": {
+    "lib": "lib"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.js",
+    "setup": "node setup.js",
+    "test": "node --test test.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@stellar/stellar-sdk": "^17.5.0"
+  },
+  "engines": {
+    "node": ">=22.5"
+  }
+}
