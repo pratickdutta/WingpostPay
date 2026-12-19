@@ -1,6 +1,7 @@
 /* App pages. Everything shown comes from the API; every user-supplied string goes through esc(). */
 (function () {
   'use strict';
+  const chainLink = (tx) => tx ? '<a class="link" href="' + PA.explorer(tx) + '" target="_blank" rel="noopener noreferrer">' + esc(PA.midTrunc(tx, 8, 6)) + '</a>' : '<span class="muted">Not recorded</span>';
   const { $, $$, esc, nm, n2, amt, api, mark, say, reduce, time, SIM } = PA;
   const page = document.body.dataset.page;
   const view = $('#view');
@@ -312,6 +313,7 @@
       '<dt>Treasury cost</dt><dd class="fig">' + usdc(p.usdc) + (p.fee != null ? '<br><span class="muted">includes a fee of ' + n2(p.fee) + ' USD</span>' : '') + '</dd>' +
       '<dt>Stellar tx</dt><dd>' + tx + '</dd>' +
       '<dt>Approved by</dt><dd>' + (b.approvedBy ? esc(b.approvedBy) + ', ' + time(b.approvedAt) : '<span class="muted">Not approved</span>') + '</dd>' +
+      '<dt>On-chain approval</dt><dd>' + chainLink(b.approvalTx) + '</dd><dt>On-chain receipt</dt><dd>' + chainLink(p.receiptTx) + '</dd>' +
       '<dt>Fiat leg</dt><dd>Local payout <span class="sim">' + SIM + '</span></dd>' +
       (p.error ? '<dt>Note</dt><dd>' + esc(p.error) + '</dd>' : '') + '</dl></article>';
   }

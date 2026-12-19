@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { extname, join, normalize, sep } from 'node:path';
 import * as gaian from './lib/gaian.js';
 import * as stellar from './lib/stellar.js';
+import * as registry from './lib/registry.js';
 import { COUNTRIES, parsePayouts } from './lib/csv.js';
 
 const ROOT = fileURLToPath(new URL('./public', import.meta.url));
@@ -102,6 +103,8 @@ async function runOne(b, p) {
     }
     if (v.status === 2) return Object.assign(p, { status: 'Failed', error: v.message || 'Gaian rejected the transfer' });
     await settle(b, p);
+    // The receipt goes on-chain after the money has moved, so a failure here never changes the payout status.
+    if (registry.enabled()) p.receiptTx = await registry.record(b.id, b.payouts.indexOf(p), p.tx).catch((e) => { console.error(e.message); return null; });
   } catch (e) {
     const why = e.response?.data?.extras?.result_codes ? JSON.stringify(e.response.data.extras.result_codes) : e.message;
     // Once a hash exists the money may have moved: a person has to check before any resend.
@@ -112,6 +115,12 @@ async function runOne(b, p) {
 }
 
 async function run(b) {
+  // Frozen copy: the hash approved on-chain covers the quoted amounts, which runOne overwrites.
+  if (registry.enabled()) {
+    try { await registry.assertApproved(b); } catch (e) {
+      for (const p of b.payouts) if (p.status === 'Queued') Object.assign(p, { status: 'Needs review', error: /^(Refused|Treasury)/.test(e.message) ? e.message : 'Could not check the on-chain approval' });
+    }
+  }
   for (const p of b.payouts) {
     if (p.status !== 'Queued') continue; // never send Processing or Settled twice
     p.status = 'Processing';
@@ -132,8 +141,8 @@ for (const b of all().filter((b) => b.status === 'Running')) {
 
 const csvCell = (v) => { const s = String(v ?? ''); return `"${(/^[=+\-@\t\r]/.test(s) ? "'" : '') + s.replace(/"/g, '""')}"`; };
 const report = (b) => [
-  ['payout_id', 'name', 'country', 'local_amount', 'currency', 'usdc', 'fee_usd', 'gaian_order', 'stellar_tx', 'status', 'note'],
-  ...b.payouts.map((p) => [p.id, p.name, p.country, p.amount, p.currency, p.usdc, p.fee, p.orderId, p.tx, p.status, [p.outcome !== 'default' ? 'sandbox simulation' : 'sandbox fiat payout', p.error].filter(Boolean).join('; ')]),
+  ['payout_id', 'name', 'country', 'local_amount', 'currency', 'usdc', 'fee_usd', 'gaian_order', 'stellar_tx', 'status', 'note', 'onchain_approval_tx', 'onchain_receipt_tx'],
+  ...b.payouts.map((p) => [p.id, p.name, p.country, p.amount, p.currency, p.usdc, p.fee, p.orderId, p.tx, p.status, [p.outcome !== 'default' ? 'sandbox simulation' : 'sandbox fiat payout', p.error].filter(Boolean).join('; '), b.approvalTx, p.receiptTx]),
 ].map((r) => r.map(csvCell).join(',')).join('\r\n');
 
 /* ---------- API ---------- */
@@ -159,7 +168,7 @@ async function api(req, res, path, body) {
   const operator = () => need(me.role === 'operator', 403, 'Only the payout operator can do this.');
 
   if (path === '/api/me') return { name: me.name, role: me.role };
-  if (path === '/api/config') return { thresholdUSDC: THRESHOLD, sourceAsset: process.env.SOURCE_ASSET === 'XLM' ? 'XLM' : 'USDC' };
+  if (path === '/api/config') return { contractId: process.env.CONTRACT_ID || null, thresholdUSDC: THRESHOLD, sourceAsset: process.env.SOURCE_ASSET === 'XLM' ? 'XLM' : 'USDC' };
   if (path === '/api/treasury') return stellar.treasury();
   if (path === '/api/kyc') {
     let markets = {}, error = null;
@@ -209,6 +218,10 @@ async function api(req, res, path, body) {
       const t = await stellar.treasury();
       need(process.env.SOURCE_ASSET === 'XLM' || b.totalUSDC <= t.balanceUSDC, 409, `Batch total ${b.totalUSDC} USDC is higher than the treasury balance ${t.balanceUSDC}.`);
       need(load(b.id).status === 'Draft' && JSON.stringify(load(b.id).payouts) === JSON.stringify(b.payouts), 409, 'The batch changed. Reload and check it again.');
+      if (registry.enabled()) {
+        b.approvalTx = await registry.approveBatch(b);
+        need(load(b.id).status === 'Draft' && JSON.stringify(load(b.id).payouts) === JSON.stringify(b.payouts), 409, 'The batch changed. Reload and check it again.');
+      }
       Object.assign(b, { status: 'Approved', approvedBy: me.name, approvedAt: new Date().toISOString() });
     } else b.status = 'Rejected';
   } else {

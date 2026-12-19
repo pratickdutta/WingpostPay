@@ -3,3 +3,5 @@ node_modules/
 *.db
 *.db-*
 *.log
+contract/target/
+contract/test_snapshots/

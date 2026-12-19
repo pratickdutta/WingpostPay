@@ -26,6 +26,18 @@ flowchart LR
   H --> I[Receipts and CSV export]
 ```
 
+## Soroban contract: approval and receipt registry
+
+Deployed on testnet: [`CD7ZEJBLDUJNACWM2UI3R777CS6BIXMZDWAODAV2N67LA75HUCCPKDSL`](https://lab.stellar.org/r/testnet/contract/CD7ZEJBLDUJNACWM2UI3R777CS6BIXMZDWAODAV2N67LA75HUCCPKDSL) (source: [`contract/src/lib.rs`](contract/src/lib.rs)).
+
+| Call | Signer | Guarantees |
+|---|---|---|
+| `create(id, rows_hash, rows)` | operator | A batch id is used once |
+| `approve(id, rows_hash)` | approver | Fixed at deploy time, never the operator; approves exactly those rows |
+| `record(id, row, tx)` | operator | Only after approval; each row is recorded once |
+
+Only a hash of the rows goes on-chain, never names or QR codes. Before paying, the server checks that the batch still matches its approved hash. The contract does not hold or move funds: Gaian matches a plain payment by memo. In this version the server holds both signing keys, so the person-level separation comes from the two app logins.
+
 ## What is real and what is simulated
 
 | Part | State |
@@ -43,7 +55,8 @@ Needs Node 22.5 or newer (22.x also needs `NODE_OPTIONS=--experimental-sqlite` b
 ```bash
 npm install
 cp .env.example .env        # set the two user names and passwords, and your Gaian sandbox keys
-npm run setup               # creates the testnet treasury, its USDC trustline, and the Gaian user
+(cd contract && stellar contract build)   # optional: enables the on-chain registry
+npm run setup               # testnet treasury, USDC trustline, contract deploy, Gaian user
 npm start                   # http://localhost:3000
 ```
 
@@ -66,6 +79,8 @@ server.js        HTTP server, API, payout state machine, SQLite
 lib/gaian.js     HMAC-signed Gaian sandbox client
 lib/stellar.js   treasury, transaction check and signing, Reflector reads
 lib/csv.js       CSV parsing and EMVCo QR checksum
+lib/registry.js  client for the Soroban contract
+contract/        Soroban contract and its tests (cargo test --lib)
 public/          frontend (no framework, no build step)
 test.js          npm test
 ```
