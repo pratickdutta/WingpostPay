@@ -364,23 +364,35 @@
     $$('.help section').forEach((s) => io.observe(s));
   };
 
-  /* ---------------- sign in (public) ---------------- */
-  H.signin = () => {
-    const form = $('#f-in'), name = $('#si-name'), pw = $('#si-pw'), err = $('#si-err'), btn = $('button[type=submit]', form);
-    const t = $('.toggle'), caps = $('#si-pw-caps');
-    t.addEventListener('click', () => { const reveal = pw.type === 'password'; pw.type = reveal ? 'text' : 'password'; t.setAttribute('aria-pressed', String(reveal)); $('.tl', t).textContent = reveal ? 'Hide' : 'Show'; });
-    const cl = (e) => caps.classList.toggle('on', !!(e.getModifierState && e.getModifierState('CapsLock')));
-    pw.addEventListener('keydown', cl); pw.addEventListener('keyup', cl); pw.addEventListener('blur', () => caps.classList.remove('on'));
+  /* ---------------- connect wallet (public) ---------------- */
+  H.signin = async () => {
+    const list = $('#wallets'), err = $('#si-err');
     const bad = (m) => { err.textContent = m; err.classList.toggle('on', !!m); };
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault(); bad('');
-      if (!name.value.trim() || !pw.value) { bad('Enter your name and password.'); (name.value.trim() ? pw : name).focus(); return; }
-      btn.disabled = true; btn.textContent = 'Signing in…';
+    if (new URLSearchParams(location.search).has('expired')) bad('Sign in to continue. Your session may have ended.');
+    // Extensions inject themselves shortly after the page loads.
+    await new Promise((r) => setTimeout(r, 300));
+    const found = await Promise.all(PAWallets.map((w) => w.available().catch(() => false)));
+    list.innerHTML = PAWallets.map((w, i) => '<li>' + (found[i] ? '<button type="button" class="btn' + (w.id === 'freighter' ? '' : ' btn--ghost') + '" data-w="' + w.id + '">Connect ' + w.name + '</button>'
+      : '<a class="btn btn--ghost" href="' + w.install + '" target="_blank" rel="noopener noreferrer">Install ' + w.name + '</a>') + '</li>').join('');
+    if (!found.some(Boolean)) bad('No supported wallet was found in this browser. Install one, then reload this page.');
+    list.addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-w]');
+      if (!btn) return;
+      const wallet = PAWallets.find((w) => w.id === btn.dataset.w), buttons = $$('button', list), text = btn.textContent;
+      bad(''); buttons.forEach((b) => { b.disabled = true; });
       try {
-        await api('/api/login', { name: name.value, password: pw.value });
-        $('#franked').innerHTML = PA.postmarkSvg('SIGNED IN'); $('#letter').classList.add('sent'); say('Signed in');
+        btn.textContent = 'Waiting for ' + wallet.name + '…';
+        const address = await wallet.connect();
+        const c = await api('/api/auth/challenge', { address });
+        btn.textContent = 'Sign the message in ' + wallet.name + '…';
+        const user = await api('/api/auth/verify', { transaction: await wallet.sign(c.transaction, address) });
+        try { localStorage.setItem('wp_wallet', wallet.id); } catch (x) { /* storage blocked */ }
+        $('#franked').innerHTML = PA.postmarkSvg(user.isNew ? 'WELCOME' : 'SIGNED IN'); $('#letter').classList.add('sent'); say(user.isNew ? 'Account created' : 'Signed in');
         setTimeout(() => { location.href = 'dashboard.html'; }, reduce ? 0 : 780);
-      } catch (x) { bad(x.message); btn.disabled = false; btn.textContent = 'Sign in'; }
+      } catch (x) {
+        bad((x && x.message) || 'The wallet request was rejected or failed.');
+        buttons.forEach((b) => { b.disabled = false; }); btn.textContent = text;
+      }
     });
     // Back button restores this page from cache; show the form again.
     addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
