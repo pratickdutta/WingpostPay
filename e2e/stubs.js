@@ -1,5 +1,6 @@
 // Offline stand-ins for Horizon, Soroban RPC and Gaian. Test use only: nothing in the app imports this.
 import { createServer } from 'node:http';
+import { sign } from '../lib/fystack.js';
 import { Account, Keypair, Memo, Networks, Operation, TransactionBuilder } from '@stellar/stellar-sdk';
 
 const USDC_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
@@ -7,7 +8,7 @@ const USDC_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
 // Starts the stubs and points the app's configuration at them. Call before importing server.js.
 export async function startStubs() {
   const { Asset } = await import('@stellar/stellar-sdk');
-  const quotes = new Map();
+  const quotes = new Map(), withdrawals = new Map();
   const treasury = Keypair.random();
   const stub = createServer(async (req, res) => {
     let raw = '';
@@ -16,6 +17,18 @@ export async function startStubs() {
     const json = (body, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
     let m;
     if ((m = /^\/accounts\/(\w+)$/.exec(path))) return json({ id: m[1], account_id: m[1], sequence: '1', data_attr: {}, balances: [{ asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: USDC_ISSUER, balance: '100000' }, { asset_type: 'native', balance: '100' }] });
+    if (path.startsWith('/api/v1/wallets/')) {
+      // Refuses a wrong signature, as the real API would.
+      if (req.headers['access-sign'] !== sign('stub-secret', req.method, path, req.headers['access-timestamp'], raw)) return json({ success: false, message: 'bad signature' }, 401);
+      if (path.endsWith('/balances')) return json({ success: true, data: [{ asset_id: 'asset-1', symbol: 'USDC', network_code: 'STELLAR_TESTNET', available_balance: '500' }] });
+      if (path.endsWith('/request-withdrawal')) {
+        const key = req.headers['x-idempotency-key'];
+        if (!withdrawals.has(key)) withdrawals.set(key, { id: 'w' + (withdrawals.size + 1), status: 'PENDING_APPROVAL', ...JSON.parse(raw) });
+        stub.withdrawals = [...withdrawals.values()];
+        return json({ success: true, data: withdrawals.get(key) });
+      }
+      return json({ success: true, data: { status: 'SUCCESS' } });
+    }
     if (path === '/transactions') return json({ hash: 'ok', successful: true });
     if (path === '/api/v2/quote') {
       const body = JSON.parse(raw), id = 'q' + (quotes.size + 1);
@@ -39,6 +52,7 @@ export async function startStubs() {
   Object.assign(process.env, {
     DB_FILE: ':memory:', HORIZON_URL: url, SOROBAN_RPC_URL: url, GAIAN_BASE_URL: url,
     GAIAN_API_KEY: 'stub', GAIAN_API_SECRET: 'stub', GAIAN_USER_ID: 'stub', STELLAR_SECRET: treasury.secret(), CONTRACT_ID: '', SOURCE_ASSET: 'USDC',
+    FYSTACK_BASE_URL: url, FYSTACK_API_KEY: 'stub', FYSTACK_API_SECRET: 'stub-secret', FYSTACK_WALLET_ID: 'wallet-1', FYSTACK_ADMIN_WALLETS: '',
   });
   return stub;
 }

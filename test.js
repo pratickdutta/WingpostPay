@@ -151,3 +151,20 @@ test('API: protected routes, isolation, second wallet, run and logout', async ()
   await call('/api/logout', {}, owner.cookie);
   assert.equal((await call('/api/me', undefined, owner.cookie)).status, 401);
 });
+
+test('Fystack top-up: admins only, capped, sent once, and only to the treasury', async () => {
+  const admin = Keypair.random(), other = Keypair.random();
+  process.env.FYSTACK_ADMIN_WALLETS = admin.publicKey();
+  const a = await signIn(admin), o = await signIn(other), key = crypto.randomUUID();
+  assert.equal((await call('/api/fystack', { amount: '5', key }, o.cookie)).status, 403);
+  assert.equal((await (await call('/api/fystack', undefined, o.cookie)).json()).admin, false);
+  for (const amount of ['0', '-1', '101', '1e3', 'abc']) assert.equal((await call('/api/fystack', { amount, key: crypto.randomUUID() }, a.cookie)).status, 400, amount);
+  const body = { amount: '5', key, recipient_address: other.publicKey() };
+  assert.equal((await call('/api/fystack', body, a.cookie)).status, 200);
+  assert.equal((await call('/api/fystack', body, a.cookie)).status, 200);
+  assert.equal((await call('/api/fystack', { amount: '6', key }, a.cookie)).status, 409, 'key reuse with another amount');
+  const { address } = await (await call('/api/treasury', undefined, a.cookie)).json();
+  assert.equal(stub.withdrawals.length, 1);
+  assert.deepEqual([stub.withdrawals[0].recipient_address, stub.withdrawals[0].amount, stub.withdrawals[0].asset_id], [address, '5', 'asset-1']);
+  assert.equal((await (await call('/api/fystack', undefined, a.cookie)).json()).topUps[0].status, 'SUCCESS');
+});
