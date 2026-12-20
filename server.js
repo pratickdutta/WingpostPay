@@ -193,13 +193,21 @@ async function api(req, res, path, body) {
   limit('api:' + ip, 600, 60000);
   limit('user:' + me.address, 600, 60000);
 
-  if (path === '/api/me') return { name: me.name, role: me.role };
+  if (path === '/api/me') {
+    if (!post) return { ...me, approverOfMine: db.prepare('SELECT COUNT(*) n FROM user WHERE approver=?').get(me.address).n };
+    const name = String(body.name ?? '').trim(), approver = String(body.approver ?? '').trim();
+    need(name.length <= 80, 400, 'Name is longer than 80 characters.');
+    need(!approver || isAddress(approver), 400, 'The approver must be a Stellar wallet address.');
+    need(approver !== me.address, 400, 'The approver must be a different wallet from yours.');
+    need(!approver || allowedApprover(approver), 400, 'This server only accepts listed approver wallets.');
+    return auth.update(me.address, name, approver);
+  }
   if (path === '/api/config') return { contractId: process.env.CONTRACT_ID || null, thresholdUSDC: THRESHOLD, sourceAsset: process.env.SOURCE_ASSET === 'XLM' ? 'XLM' : 'USDC' };
   if (path === '/api/treasury') return stellar.treasury();
   if (path === '/api/kyc') {
     let markets = {}, error = null;
     try { need(process.env.GAIAN_USER_ID, 500, 'GAIAN_USER_ID is not set.'); markets = (await gaian.markets(process.env.GAIAN_USER_ID)).markets; } catch (e) { error = e.message; }
-    return Object.entries(COUNTRIES).map(([country, c]) => ({ country, ...c, state: markets[country]?.status || 'UNKNOWN', error }));
+    return Object.keys(RAILS).map((country) => ({ country, name: COUNTRIES[country].name, currency: COUNTRIES[country].currency, rail: RAILS[country].rail, state: markets[country]?.status || 'UNKNOWN', error }));
   }
   if (path === '/api/batches' && req.method === 'GET') {
     return all().map((b) => ({ id: b.id, createdAt: b.createdAt, uploader: b.uploader, status: b.status, totalUSDC: b.totalUSDC, approvedBy: b.approvedBy, recipients: b.payouts.length }));
