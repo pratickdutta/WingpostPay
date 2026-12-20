@@ -42,7 +42,7 @@ export async function startStubs() {
         .addMemo(Memo.text('stub')).setTimeout(300).build();
       return json({ orderId: 'o' + Math.random().toString(16).slice(2, 10), memo: 'stub', depositAddress: deposit, settlementAmount: '1.5000000', encodedTransaction: tx.toXDR() });
     }
-    if (path.endsWith('/verify')) return json({ status: 1 });
+    if (path.endsWith('/verify')) return /^[0-9a-f]{64}$/.test(JSON.parse(raw).transactionHash) ? json({ status: 1 }) : json({ message: 'transactionHash must be 64 hexadecimal characters' }, 400);
     if (path.startsWith('/api/v2/orders/')) return json({ status: 10 });
     if (path.endsWith('/markets')) return json({ markets: { VN: { status: 'APPROVED' } } });
     return json({ message: 'stub: not found' }, 404);
