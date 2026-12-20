@@ -457,23 +457,15 @@ pre.csv { font: 400 .8125rem/1.6 var(--f-mono); background: var(--ground); borde
 @media (max-width: 899px) { .authgrid { grid-template-columns: minmax(0, 1fr); } .authside { display: none; } }
 .authside .display { font-size: clamp(3rem, 5.5vw, 5.6rem); }
 .authside .lead { margin-top: 1.25rem; }
-/* ---------- preloader ---------- */
-html.pre::before { content: ""; position: fixed; inset: 0; background: var(--leaf); z-index: 299; }
+/* ---------- preloader (the envelope itself is styled under "the airmail envelope") ---------- */
+html.pre::before { content: ""; position: fixed; inset: 0; background: var(--ground); z-index: 299; }
+html.pre, html.pre-run { scrollbar-gutter: stable; }
 html.pre body { overflow: hidden; }
-.preload { position: fixed; inset: 0; z-index: 300; perspective: 2400px; display: grid; place-items: center; background: var(--ground); }
-.preload .sheetp { display: grid; grid-template-columns: repeat(3, 1fr); width: min(92vw, 1100px); height: min(64vh, 520px); transform-style: preserve-3d; }
-.preload .pnl { background: var(--leaf); position: relative; box-shadow: var(--sheet-shadow); }
-.preload .pnl::before, .preload .pnl::after { content: ""; position: absolute; left: 0; right: 0; height: 10px; background: repeating-linear-gradient(-45deg, var(--red) 0 10px, var(--leaf) 10px 16px, var(--navy) 16px 26px, var(--leaf) 26px 32px); }
-.preload .pnl::before { top: 0; } .preload .pnl::after { bottom: 0; }
-.preload .pl { transform-origin: right center; transform: rotateY(180deg); backface-visibility: hidden; background: #dfe7ee; z-index: 2; }
-.preload .pr { transform-origin: left center; transform: rotateY(-180deg); backface-visibility: hidden; background: #dfe7ee; z-index: 2; }
-.preload .pc { z-index: 1; display: grid; place-items: center; }
-.preload .pc .word { font: 250 clamp(1.8rem, 4vw, 3rem) var(--f-disp); letter-spacing: -.02em; color: var(--navy); }
-.preload .pmark { position: absolute; right: 8%; bottom: 14%; width: clamp(80px, 11vw, 130px); color: var(--red); opacity: 0; transform: rotate(-9deg); z-index: 5; }
-.preload.go .pl { transition: transform 450ms var(--fold); transform: rotateY(0); }
-.preload.go .pr { transition: transform 450ms var(--fold) 300ms; transform: rotateY(0); }
-.preload.go .pmark { opacity: .9; animation: land 160ms var(--out) 760ms both; }
-.preload.out { opacity: 0; transition: opacity 200ms var(--out); pointer-events: none; }
+.preload { position: fixed; inset: 0; z-index: 300; display: grid; place-items: center; perspective: 2400px; overflow: hidden; }
+.preload::before { content: ""; position: absolute; inset: 0; background: var(--ground); transition: opacity 360ms var(--out); }
+.preload.flight::before { opacity: 0; }
+.preload > .mail-object { width: min(72vw, 30rem, 50vh); }
+.preload.out { opacity: 0; transition: opacity 220ms var(--out); }
 
 /* ---------- home ---------- */
 .hero { padding-block: clamp(1rem, 3vw, 2.5rem) clamp(2.5rem, 6vw, 5rem); }
@@ -646,6 +638,138 @@ html.pre body { overflow: hidden; }
   .fold:not(.is-on) .returns .pm { opacity: 1 !important; }
 }
 @media (prefers-reduced-transparency: reduce) { .top { background: var(--ground); } }
+
+/* ---------- the airmail envelope: preloader letter, flight, and home hero ---------- */
+/* Sizes inside use cqi, so the same envelope reads right at 480px in the loader and 17rem in the hero. */
+.mail-object {
+  position: relative; display: block; width: 100%; aspect-ratio: 1.52; padding: 0; border: 0; background: none;
+  color: inherit; font: inherit; text-align: left; cursor: pointer; isolation: isolate; perspective: 1000px;
+  container-type: inline-size; -webkit-appearance: none; appearance: none;
+}
+.mail-object:focus-visible { outline-offset: 10px; }
+.mail-object > * { position: absolute; display: block; pointer-events: none; }
+.mail-object svg { overflow: visible; max-width: none; }
+
+/* layers, back to front: shadow, wings, back, open flap, letter, pocket, airmail edge, closed flap, stamp, ink */
+.mail-shadow { z-index: -1; left: 6%; right: 6%; bottom: -14%; height: 20%; background: radial-gradient(closest-side, rgba(26, 44, 88, .26), rgba(26, 44, 88, 0)); }
+.mail-back { z-index: 1; inset: 0; width: 100%; height: 100%; box-shadow: 0 1px 0 rgba(26, 44, 88, .08), 0 16px 26px -16px rgba(26, 44, 88, .5); }
+.mb-in { fill: #d8e1e9; }
+.mb-sh { fill: rgba(26, 44, 88, .07); }
+.mail-pocket { z-index: 5; inset: 0; width: 100%; height: 100%; }
+.mp-l { fill: #edf2f5; }
+.mp-r { fill: rgba(26, 44, 88, .045); }
+.mp-d { fill: rgba(26, 44, 88, .07); }
+.mp-b { fill: #f7f9fa; stroke: rgba(26, 44, 88, .16); stroke-width: .7px; vector-effect: non-scaling-stroke; }
+.mp-e { fill: none; stroke: rgba(26, 44, 88, .2); stroke-width: .7px; vector-effect: non-scaling-stroke; }
+.mail-edge {
+  z-index: 7; inset: 0; padding: 2.4cqi;
+  background: repeating-linear-gradient(-45deg, var(--red) 0 10px, var(--leaf) 10px 16px, var(--navy) 16px 26px, var(--leaf) 26px 32px);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+/* The flap has an outside and an inside face; it drops behind the letter halfway through opening. */
+.mail-flap {
+  z-index: 6; left: 0; top: 0; width: 100%; height: 52%; transform-origin: 50% 0; transform-style: preserve-3d;
+  transition: opacity 120ms linear, transform 460ms var(--fold), z-index 0s 230ms;
+}
+.mail-flap svg { position: absolute; inset: 0; width: 100%; height: 100%; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.mail-flap .mf-in { transform: rotateX(180deg); }
+.mf-pa { fill: #fafbfc; stroke: rgba(26, 44, 88, .18); stroke-width: .7px; vector-effect: non-scaling-stroke; }
+.mf-sh { fill: rgba(26, 44, 88, .12); }
+.mf-pi { fill: #e9eff3; stroke: rgba(26, 44, 88, .14); stroke-width: .7px; vector-effect: non-scaling-stroke; }
+.mail-object.is-open .mail-flap { transform: rotateX(168deg); z-index: 2; }
+
+/* the letter: the middle third of a tri-folded sheet; the top and bottom thirds fold over it */
+.mail-letter {
+  z-index: 3; left: 6%; width: 88%; top: 22%; height: 63.7%;
+  background: #fffdf8; border: 1px solid rgba(26, 44, 88, .12); perspective: 1400px;
+  transition: transform 420ms var(--fold);
+}
+.mail-object.is-open .mail-letter { transform: translateY(-16%); transition-delay: 160ms; }
+.lt-word { position: absolute; left: 0; right: 0; top: 16%; text-align: center; font: 300 7.4cqi/1 var(--f-disp); letter-spacing: -.02em; color: var(--navy); }
+.lt-word b { font-weight: 600; }
+.lt-sub { position: absolute; left: 0; right: 0; top: 44%; text-align: center; font: italic 400 3cqi/1.2 var(--f-disp); color: var(--red-t); }
+.lt-rule { position: absolute; left: 12%; right: 12%; top: 68%; height: 1px; background: rgba(26, 44, 88, .16); }
+.lt-rule + .lt-rule { top: 82%; right: 34%; }
+.lt { position: absolute; left: -1px; right: -1px; height: calc(100% + 2px); transform-style: preserve-3d; transition: transform 440ms var(--fold); }
+.lt-top { bottom: calc(100% - 1px); transform-origin: 50% 100%; transform: rotateX(-180deg); }
+.lt-bot { top: calc(100% - 1px); transform-origin: 50% 0; transform: rotateX(180deg); }
+.lt-face, .lt-back { position: absolute; inset: 0; background: #fffdf8; border: 1px solid rgba(26, 44, 88, .12); backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.lt-back { transform: rotateX(180deg); background: #f5f2ea; }
+.lt-top .lt-face::before, .lt-bot .lt-face::after { content: ""; position: absolute; left: 0; right: 0; height: 2.2cqi; background: repeating-linear-gradient(-45deg, var(--red) 0 10px, var(--leaf) 10px 16px, var(--navy) 16px 26px, var(--leaf) 26px 32px); }
+.lt-top .lt-face::before { top: 0; } .lt-bot .lt-face::after { bottom: 0; }
+.lt-kick { position: absolute; left: 9%; top: 34%; font: italic 400 3.4cqi/1 var(--f-disp); color: var(--red-t); }
+.lt-pm { position: absolute; right: 8%; top: 18%; width: 17cqi; color: var(--red); opacity: .85; transform: rotate(-10deg); }
+.lt-top .lt-rule { top: 76%; right: 40%; }
+.lt-bot .lt-rule { top: 20%; } .lt-bot .lt-rule + .lt-rule { top: 36%; right: 22%; }
+.lt-sign { position: absolute; left: 12%; top: 54%; font: italic 400 3.6cqi/1 var(--f-disp); color: var(--navy); }
+
+/* stamp and postmark sit on the pocket, clear of the flap */
+.mail-stamp {
+  --r: 4deg; z-index: 8; right: 7%; bottom: 12%; width: 15cqi; aspect-ratio: .84; transform: rotate(var(--r));
+  background: radial-gradient(circle, #e3eaef .6cqi, transparent .7cqi) -1.2cqi -1.2cqi / 2.4cqi 2.4cqi, #fff;
+  box-shadow: 0 2px 3px -1px rgba(26, 44, 88, .3);
+}
+.mail-stamp span { position: absolute; inset: 1.3cqi; display: grid; place-items: center; background: var(--navy); color: var(--leaf); font: 400 3.4cqi/1 var(--f-disp); letter-spacing: .02em; outline: 1px solid rgba(247, 249, 250, .45); outline-offset: -.9cqi; }
+.mail-waves { --r: -6deg; z-index: 9; right: 31%; bottom: 13%; width: 20cqi; color: var(--red); opacity: .7; stroke-width: 1.5px; stroke-linecap: round; transform: rotate(var(--r)); }
+.mail-pmark { --r: -12deg; z-index: 9; right: 15%; bottom: 5%; width: 22cqi; color: var(--red); opacity: .82; transform: rotate(var(--r)); }
+
+/* wings: layered feathers, hinged at the envelope's sides, folded flat until the flight */
+.mail-wing { z-index: 0; top: -8%; width: 48%; aspect-ratio: 100 / 90; perspective: 420px; transition: opacity 200ms var(--out), transform 420ms var(--out); }
+.mail-wing svg { width: 100%; height: 100%; }
+.mail-wing--r { left: 97%; transform-origin: 0 69%; transform: rotate(-8deg); }
+.mail-wing--l { right: 97%; transform-origin: 100% 69%; transform: rotate(8deg); }
+.mail-wing--r svg { transform-origin: 0 69%; }
+.mail-wing--l svg { transform-origin: 100% 69%; }
+.mw-n, .mw-r { stroke: var(--leaf); stroke-width: .8px; vector-effect: non-scaling-stroke; }
+.mw-n { fill: var(--navy); } .mw-r { fill: var(--red); }
+.mw-q { fill: none; stroke: rgba(247, 249, 250, .5); stroke-width: .6px; vector-effect: non-scaling-stroke; }
+.mw-c { fill: #fff; stroke: rgba(26, 44, 88, .28); stroke-width: .7px; vector-effect: non-scaling-stroke; }
+
+/* preloader stages: go (unfold) → refold → seal (envelope closes) → flight */
+.preload:not(.seal) .mail-object > :not(.mail-letter) { opacity: 0; }
+.preload:not(.seal) .mail-letter { transform: translateY(-20%); box-shadow: var(--sheet-shadow); }
+.preload:not(.seal) .mail-flap { transform: rotateX(180deg); z-index: 2; }
+.preload .lt-face { box-shadow: 0 22px 40px -30px rgba(26, 44, 88, .45); }
+.preload.go .lt-top { transform: none; }
+.preload.go .lt-bot { transform: none; transition-delay: 180ms; }
+.preload.go .lt-pm { animation: stamp-in 160ms var(--out) 700ms both; }
+.preload.refold .lt-top { transform: rotateX(-180deg); transition-delay: 140ms; }
+.preload.refold .lt-bot { transform: rotateX(180deg); transition-delay: 0ms; }
+.preload .mail-shadow, .preload .mail-back, .preload .mail-pocket, .preload .mail-edge { transition: opacity 120ms linear; }
+.preload.seal .mail-flap { transition-delay: 0ms, 140ms, 370ms; }
+.preload.seal .mail-stamp { animation: stamp-in 160ms var(--out) 380ms both; }
+.preload.seal .mail-pmark, .preload.seal .mail-waves { animation: stamp-in 160ms var(--out) 470ms both; }
+.preload:not(.flight) .mail-wing--r { opacity: 0; transform: rotateY(80deg) scale(.6); }
+.preload:not(.flight) .mail-wing--l { opacity: 0; transform: rotateY(-80deg) scale(.6); }
+.mail-object.is-flying .mail-wing--r svg { animation: beat-r 210ms ease-in-out infinite alternate; }
+.mail-object.is-flying .mail-wing--l svg { animation: beat-l 210ms ease-in-out infinite alternate; }
+
+/* landing, then the resting envelope in the hero */
+.mail-object.arrived { animation: mail-touch 560ms var(--out); }
+.mail-object.arrived .mail-flap { transition-delay: 0ms, 260ms, 490ms; }
+.mail-object.arrived .mail-letter { transition-delay: 560ms; }
+.mail-object.arrived .mail-wing--r svg { animation: settle-r 900ms var(--out); }
+.mail-object.arrived .mail-wing--l svg { animation: settle-l 900ms var(--out); }
+.mail-object.is-flapping .mail-wing--r svg { animation: beat-r 250ms ease-in-out 4 alternate; }
+.mail-object.is-flapping .mail-wing--l svg { animation: beat-l 250ms ease-in-out 4 alternate; }
+.mail-object.is-open:focus-visible .mail-letter, .mail-object.is-open.is-flapping .mail-letter { transform: translateY(-30%); transition-delay: 0ms; }
+.mail-object:focus-visible .mail-wing--r, .mail-object.is-flapping .mail-wing--r { transform: rotate(-18deg); }
+.mail-object:focus-visible .mail-wing--l, .mail-object.is-flapping .mail-wing--l { transform: rotate(18deg); }
+@media (hover: hover) and (pointer: fine) {
+  .mail-object.is-open:hover .mail-letter { transform: translateY(-30%); transition-delay: 0ms; }
+  .mail-object:hover .mail-wing--r { transform: rotate(-18deg); }
+  .mail-object:hover .mail-wing--l { transform: rotate(18deg); }
+}
+@keyframes stamp-in { from { opacity: 0; transform: rotate(var(--r, 0deg)) scale(1.12); } to { opacity: 1; transform: rotate(var(--r, 0deg)); } }
+@keyframes beat-r { from { transform: rotate(-22deg); } to { transform: rotate(18deg) rotateY(42deg); } }
+@keyframes beat-l { from { transform: rotate(22deg); } to { transform: rotate(-18deg) rotateY(-42deg); } }
+@keyframes settle-r { 0% { transform: rotate(-22deg); } 24% { transform: rotate(16deg) rotateY(36deg); } 50% { transform: rotate(-12deg); } 76% { transform: rotate(5deg) rotateY(12deg); } 100% { transform: none; } }
+@keyframes settle-l { 0% { transform: rotate(22deg); } 24% { transform: rotate(-16deg) rotateY(-36deg); } 50% { transform: rotate(12deg); } 76% { transform: rotate(-5deg) rotateY(-12deg); } 100% { transform: none; } }
+@keyframes mail-touch { 30% { transform: translateY(2.5%) scale(.985); } }
+@media (prefers-reduced-motion: reduce) {
+  .mail-object, .mail-object * { animation: none !important; transition: none !important; }
+}
 @media (forced-colors: active) { .btn, .cachet, .sim { border: 1px solid CanvasText; } }
 
 html.pre-run body, html:has(dialog[open]) { overflow: hidden; }

@@ -140,22 +140,119 @@
     upd(); PA.footRefresh = upd;
   }
 
-  /* ---------- preloader: the unfold ---------- */
-  function finishPre() { document.documentElement.classList.remove('pre'); const p = $('.preload'); if (p) p.remove(); }
+  /* ---------- preloader: a letter unfolds, folds into the envelope, then flies to the hero ---------- */
+  const FEATHER = 'M0-3C30-8 75-9 100-1.5Q102 0 99 1.5C72 6 28 6 0 3Z';
+  const feather = (a, len, w, c) => '<g transform="translate(6 62) rotate(' + a + ')"><path class="' + c + '" transform="scale(' + len / 100 + ' ' + w + ')" d="' + FEATHER + '"/><path class="mw-q" d="M4 0L' + len * .9 + ' -.6"/></g>';
+  // Airmail colours in layers: navy primaries, red secondaries, paper coverts.
+  const WING = [[-40, 92], [-30, 92], [-20, 86], [-10, 76], [0, 64]].map((f) => feather(f[0], f[1], 1.15, 'mw-n')).join('') +
+    [[10, 52], [20, 44], [30, 36]].map((f) => feather(f[0], f[1], 1.05, 'mw-r')).join('') +
+    '<path class="mw-c" d="M0 46C12 38 30 36 46 44C44 50 40 53 35 53C33 59 28 62 23 61C21 67 15 70 10 68C7 74 3 77 0 78Z"/>';
+  const wing = (s) => '<span class="mail-wing mail-wing--' + s + '"><svg viewBox="0 0 100 90" focusable="false"><g' + (s === 'l' ? ' transform="matrix(-1 0 0 1 100 0)"' : '') + '>' + WING + '</g></svg></span>';
+  const FLAP = 'M0 0H152L83 46Q76 51.5 69 46Z';
+  const BOTTOM = 'M0 100L70.5 43.5Q76 40 81.5 43.5L152 100Z';
+  function makeMail() {
+    const mail = document.createElement('button');
+    mail.type = 'button'; mail.className = 'mail-object';
+    mail.setAttribute('aria-label', 'Wingpost envelope. Activate to flap its wings.');
+    mail.innerHTML = '<span class="mail-shadow"></span>' + wing('l') + wing('r') +
+      '<svg class="mail-back" viewBox="0 0 152 100" preserveAspectRatio="none" focusable="false"><rect class="mb-in" width="152" height="100"/><path class="mb-sh" d="M0 0H152L76 40Z"/></svg>' +
+      '<span class="mail-flap"><svg class="mf-out" viewBox="0 0 152 52" preserveAspectRatio="none" focusable="false"><path class="mf-sh" transform="translate(0 2.2)" d="' + FLAP + '"/><path class="mf-pa" d="' + FLAP + '"/></svg><svg class="mf-in" viewBox="0 0 152 52" preserveAspectRatio="none" focusable="false"><path class="mf-pi" transform="matrix(1 0 0 -1 0 52)" d="' + FLAP + '"/></svg></span>' +
+      '<span class="mail-letter"><span class="lt-word">Wingpost<b>Pay</b></span><span class="lt-sub">One treasury, one approval.</span><i class="lt-rule"></i><i class="lt-rule"></i>' +
+        '<span class="lt lt-bot"><span class="lt-face"><i class="lt-rule"></i><i class="lt-rule"></i><span class="lt-sign">With care,</span></span><span class="lt-back"></span></span>' +
+        '<span class="lt lt-top"><span class="lt-face"><span class="lt-kick">Par avion</span><span class="lt-pm">' + PA.postmarkSvg('TESTNET') + '</span><i class="lt-rule"></i></span><span class="lt-back"></span></span></span>' +
+      '<svg class="mail-pocket" viewBox="0 0 152 100" preserveAspectRatio="none" focusable="false"><path class="mp-l" d="M0 0L71 55.5Q76 58.5 81 55.5L152 0V100H0Z"/><path class="mp-r" d="M152 0V100H76V58Q78.5 57.4 81 55.5Z"/><path class="mp-d" transform="translate(0 -1.4)" d="' + BOTTOM + '"/><path class="mp-b" d="' + BOTTOM + '"/><path class="mp-e" d="M0 0L71 55.5M152 0L81 55.5"/></svg>' +
+      '<span class="mail-edge"></span>' +
+      '<span class="mail-stamp"><span>USDC</span></span>' +
+      '<svg class="mail-waves" viewBox="0 0 60 26" fill="none" stroke="currentColor" focusable="false"><path d="M2 5q6-5 12 0t12 0 12 0 12 0 8 0M2 13q6-5 12 0t12 0 12 0 12 0 8 0M2 21q6-5 12 0t12 0 12 0 12 0 8 0"/></svg>' +
+      '<span class="mail-pmark">' + PA.postmarkSvg('TESTNET') + '</span>';
+    let flap;
+    mail.addEventListener('click', () => {
+      clearTimeout(flap); mail.classList.remove('arrived', 'is-flapping');
+      void mail.offsetWidth; // restart the beat on a repeat click
+      mail.classList.add('is-flapping');
+      flap = setTimeout(() => mail.classList.remove('is-flapping'), 1000);
+    });
+    return mail;
+  }
   function preload() {
-    const root = document.documentElement;
-    if (!root.classList.contains('pre')) return;
-    try { sessionStorage.setItem('bf_seen_b', '1'); } catch (e) { /* storage blocked */ }
-    if (reduce) { finishPre(); return; }
-    const p = document.createElement('div');
-    p.className = 'preload'; p.setAttribute('aria-hidden', 'true');
-    p.innerHTML = '<div class="sheetp"><div class="pnl pl"></div><div class="pnl pc"><span class="word">WingpostPay</span></div><div class="pnl pr"></div></div><div class="pmark">' + PA.postmarkSvg('TESTNET') + '</div>';
-    document.body.appendChild(p);
-    let ended = false;
-    const end = () => { if (ended) return; ended = true; p.classList.add('out'); setTimeout(finishPre, 200); };
-    requestAnimationFrame(() => requestAnimationFrame(() => { root.classList.remove('pre'); root.classList.add('pre-run'); p.classList.add('go'); }));
-    setTimeout(() => { end(); root.classList.remove('pre-run'); }, 1000);
-    ['keydown', 'pointerdown'].forEach((e) => addEventListener(e, () => { if (!ended) { ended = true; root.classList.remove('pre-run'); finishPre(); } }, { once: true }));
+    const root = document.documentElement, target = $('.flight-target');
+    const home = document.body.dataset.page === 'index';
+    const seen = () => { try { sessionStorage.setItem('bf_seen_b', '1'); } catch (e) { /* storage blocked */ } };
+    const shell = (mail) => {
+      const p = document.createElement('div');
+      p.className = 'preload'; p.setAttribute('aria-hidden', 'true'); p.inert = true;
+      p.append(mail); document.body.appendChild(p);
+      return p;
+    };
+    if (!home || !target) {
+      // Other pages: the same letter unfolds, is franked, and fades.
+      if (!root.classList.contains('pre')) return;
+      seen();
+      if (reduce) { root.classList.remove('pre'); return; }
+      const legacy = shell(makeMail());
+      requestAnimationFrame(() => requestAnimationFrame(() => { root.classList.remove('pre'); legacy.classList.add('go'); }));
+      setTimeout(() => { legacy.classList.add('out'); setTimeout(() => legacy.remove(), 240); }, 1100);
+      return;
+    }
+    const mail = makeMail();
+    if (!root.classList.contains('pre') || reduce) {
+      target.append(mail); mail.classList.add('is-open');
+      root.classList.remove('pre');
+      return;
+    }
+    seen();
+    const p = shell(mail);
+    let done = false, started = false;
+    const timers = [];
+    const later = (ms, fn) => timers.push(setTimeout(() => { if (!done) fn(); }, ms));
+    const cleanup = () => {
+      timers.forEach(clearTimeout);
+      removeEventListener('keydown', interrupt); removeEventListener('pointerdown', interrupt);
+      root.classList.remove('pre-run', 'pre');
+    };
+    const land = (flew) => {
+      if (done) return; done = true; cleanup();
+      mail.getAnimations().forEach((a) => a.cancel());
+      mail.style.cssText = ''; mail.classList.remove('is-flying');
+      target.append(mail); p.remove();
+      if (flew) { mail.classList.add('arrived'); void mail.offsetWidth; setTimeout(() => mail.classList.remove('arrived'), 1500); }
+      mail.classList.add('is-open'); // after a style flush, so the flap opens with its transition
+    };
+    const interrupt = () => land(false);
+    const fly = () => {
+      const from = mail.getBoundingClientRect(), to = target.getBoundingClientRect();
+      if (!mail.animate || !to.width) { land(false); return; }
+      const cx = from.left + from.width / 2, cy = from.top + from.height / 2;
+      const dx = to.left + to.width / 2 - cx, dy = to.top + to.height / 2 - cy, s = to.width / from.width;
+      const kx = innerWidth * .74 - cx, ky = innerHeight * .2 - cy;
+      Object.assign(mail.style, { position: 'fixed', left: from.left + 'px', top: from.top + 'px', width: from.width + 'px', margin: '0' });
+      p.classList.add('flight'); mail.classList.add('is-flying');
+      const t = (x, y, rx, rz, sc) => 'translate3d(' + x + 'px,' + y + 'px,0) rotateX(' + rx + 'deg) rotateZ(' + rz + 'deg) scale(' + sc + ')';
+      const a = mail.animate([
+        { offset: 0, transform: t(0, 0, 0, 0, 1) },
+        { offset: .43, transform: t(kx, ky, 16, 10, .6) },
+        { offset: .62, transform: t(kx - innerWidth * .04, ky + 24, 10, 4, .64) },
+        { offset: 1, transform: t(dx, dy, 0, 0, s) },
+      ], { duration: 1700, easing: 'cubic-bezier(.2,.72,.18,1)', fill: 'forwards' });
+      a.onfinish = () => land(true);
+      a.oncancel = () => land(false);
+    };
+    addEventListener('keydown', interrupt, { once: true });
+    addEventListener('pointerdown', interrupt, { once: true });
+    const start = () => {
+      if (done || started) return;
+      started = true;
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        root.classList.remove('pre'); root.classList.add('pre-run'); p.classList.add('go');
+        later(780, () => p.classList.add('refold'));
+        later(1220, () => p.classList.add('seal'));
+        later(1760, fly);
+      }));
+    };
+    if (document.readyState === 'complete') start();
+    else addEventListener('load', start, { once: true });
+    setTimeout(start, 1600);
+    timers.push(setTimeout(() => land(false), 6500)); // never trap the page
   }
 
   /* ---------- boot ---------- */
