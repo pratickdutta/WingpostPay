@@ -54,7 +54,7 @@ Only a hash of the rows goes on-chain, never names or QR codes. Before paying, t
 | Gaian KYC, quotes, orders, verification | Real calls to the Gaian **sandbox** (needs API keys) |
 | Fiat payout into a bank or PIX account | **Simulated** by the Gaian sandbox |
 | Reflector FX comparison | Real testnet oracle reads. It lists BRL, not VND, so VND rows show "rate unavailable" |
-| Fystack MPC signing | **Not integrated.** Gaian needs a memo on the payment and Fystack's documented transfer API has no memo field, so a server-held testnet key signs instead |
+| Fystack MPC wallet | **Funds the treasury** (optional): admins request a transfer in Settings and approve it in Fystack. Tested against a stub; verify it with your sandbox. Fystack does **not** sign the payouts: Gaian needs a memo and Fystack's documented transfer API has no memo field, so a server-held testnet key signs those |
 
 ## Technology and architecture
 
@@ -67,6 +67,7 @@ lib/countries.js  countries, currencies, payout rails
 lib/qr.js         EMVCo QR building and checksum
 lib/csv.js        payout row checks
 lib/gaian.js      HMAC-signed Gaian client
+lib/fystack.js    HMAC-signed Fystack client (treasury top-up)
 lib/stellar.js    treasury, transaction check and signing, Reflector reads
 lib/registry.js   client for the Soroban contract
 public/           frontend; wallet.js holds the wallet adapters
@@ -122,6 +123,16 @@ npm start                                   # http://localhost:3000
 4. No XLM is needed to sign in: the sign-in message is never submitted to the network.
 
 Varial signs with whichever account is selected. If you switch accounts while signed in, the app signs you out when the tab regains focus.
+
+## Fystack treasury top-up (optional)
+
+1. Create a sandbox account at [enterprise-sandbox.fystack.io](https://enterprise-sandbox.fystack.io/) and a wallet with a Stellar testnet address.
+2. Add USDC with its trustline, and fund it (XLM from Friendbot, USDC from the Circle faucet).
+3. Create an API key, then set `FYSTACK_API_KEY`, `FYSTACK_API_SECRET`, `FYSTACK_WALLET_ID` and `FYSTACK_ADMIN_WALLETS` (your Stellar address) and restart.
+4. Sign in with that wallet, open **Settings**, enter an amount and press **Request transfer**.
+5. Approve it in the Fystack dashboard, then press **Refresh status** until it shows `SUCCESS`.
+
+Optional: `FYSTACK_MAX_TOPUP` (default 100), `FYSTACK_ASSET_ID` (if the Stellar USDC asset is not found automatically), `FYSTACK_BASE_URL`.
 
 ## Manual testing
 
