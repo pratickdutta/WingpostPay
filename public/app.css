@@ -374,10 +374,9 @@ a.env { text-decoration: none; }
 .approve { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(1rem, 3vw, 3rem); }
 @media (max-width: 899px) { .approve { grid-template-columns: minmax(0, 1fr); } }
 .sign { position: relative; min-height: 190px; border-bottom: 1px solid var(--navy); margin-top: 1rem; }
-.sign svg { position: absolute; left: 0; bottom: 4px; width: min(100%, 340px); height: auto; overflow: visible; }
-.sign path { fill: none; stroke: var(--navy); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 900; stroke-dashoffset: 900; }
-.sign.drawn path { stroke-dashoffset: 0; transition: stroke-dashoffset 900ms var(--fold); }
-.sign.drawn-now path { transition: none; stroke-dashoffset: 0; }
+.sign-name { position: absolute; left: 0; bottom: 6px; max-width: 100%; overflow-wrap: anywhere; font: 500 clamp(2.4rem, 6vw, 3.6rem)/1.05 "Caveat", "Segoe Script", cursive; color: var(--navy); clip-path: inset(-20% 100% -20% 0); }
+.sign.drawn .sign-name { clip-path: inset(-20% -5% -20% 0); transition: clip-path 900ms var(--fold); }
+.sign.drawn-now .sign-name { clip-path: none; }
 .sign .cachet { position: absolute; right: 0; top: .5rem; transform: rotate(-4deg); }
 .sign-cap { display: flex; justify-content: space-between; gap: 1rem; margin-top: .4rem; color: var(--grey); font-size: .875rem; }
 dialog.dlg { border: 0; padding: 0; background: var(--leaf); color: var(--navy); width: min(32rem, calc(100vw - 2rem)); box-shadow: 0 30px 60px -20px rgba(26, 44, 88, .5); opacity: 0; transform: translateY(8px); transition: opacity 200ms var(--out), transform 200ms var(--out), overlay 200ms allow-discrete, display 200ms allow-discrete; }
@@ -641,7 +640,8 @@ html.pre body { overflow: hidden; }
   .toc, dialog.dlg { transform: none !important; transition: opacity 160ms linear !important; }
   .pm__ink { animation: none !important; transform: rotate(90deg); }
   .flipper { transition: opacity 160ms linear; }
-  .sign path, .sig-wrap path { stroke-dashoffset: 0 !important; }
+  .sig-wrap path { stroke-dashoffset: 0 !important; }
+  .sign-name { clip-path: none !important; }
   .mail { transform: none !important; opacity: 1 !important; }
   .fold .cachet-land, .fold .fixed { opacity: 1 !important; }
   .fold .struck::after { transform: scaleX(1) !important; transition: none !important; }
