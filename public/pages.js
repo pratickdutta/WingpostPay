@@ -354,12 +354,12 @@
         show(batchHead(b) + '<section class="locked"><h2 class="h3">' + (d ? 'Execution is locked until approval' : 'This batch was rejected') + '</h2><p class="muted" style="margin:.5rem 0 1rem">' + (d ? 'The approver, a second person, has to approve it first.' : 'Nothing was sent. Upload a corrected CSV to start again.') + '</p><a class="btn" href="' + (d ? url('approve', b.id) : 'upload.html') + '">' + (d ? 'Go to approval' : 'Upload payout CSV') + '</a></section>');
         return;
       }
-      const sub = b.status === 'Approved' ? 'Approved by ' + esc(b.approvedBy) + ', ' + time(b.approvedAt) : b.status === 'Running' ? 'Running. This page updates every two seconds.' : 'Run finished.';
+      const sub = b.status === 'Approved' ? 'Approved by ' + esc(b.approverName) + ', ' + time(b.approvedAt) : b.status === 'Running' ? 'Running. This page updates every two seconds.' : 'Run finished.';
       show(batchHead(b) + (pollError ? notice(pollError + ' Retrying.') : '') + '<section class="sheet"><div class="runtop"><div><h2 style="margin:0">Execution</h2><p class="muted" style="margin-top:.4rem">' + sub + '</p></div>' +
         '<div><p class="note">Treasury balance</p><p class="balance fig" style="font-size:2.6rem">' + (t.error ? '–' : usdc(t.balanceUSDC)) + '</p>' + (t.error ? '<p class="rowerr">' + esc(t.error) + '</p>' : '') + '</div>' +
-        '<div class="row">' + (b.status === 'Approved' && operator() ? '<button type="button" class="btn" id="start">Start execution</button>' : b.status === 'Approved' ? '<p class="note">The operator starts the run.</p>' : '') + (b.status === 'Done' ? '<a class="btn" href="' + url('report', b.id) + '">Open report</a>' : '') + '</div></div>' +
+        '<div class="row">' + (b.status === 'Approved' && b.role === 'operator' ? '<button type="button" class="btn" id="start">Start execution</button>' : b.status === 'Approved' ? '<p class="note">The uploader starts the run.</p>' : '') + (b.status === 'Done' ? '<a class="btn" href="' + url('report', b.id) + '">Open report</a>' : '') + '</div></div>' +
         '<p class="note" style="margin-top:1rem">Each transfer is a Stellar testnet transaction. The fiat leg of every payout is a <span class="sim">' + SIM + '</span>.</p><div style="margin-top:1.25rem">' +
-        b.payouts.map((p) => '<div class="runrow"><div class="who2"><b title="' + esc(p.name) + '">' + nm(p.name, p.country) + '</b><span class="muted fig">' + amt(p.amount) + ' ' + esc(p.currency) + ', ' + n2(p.usdc) + ' USDC</span></div>' + steps(p) + mark(p.status, { sim: simRow(p) }) + '</div>').join('') + '</div></section>');
+        due(b).map((p) => '<div class="runrow"><div class="who2"><b title="' + esc(p.name) + '">' + nm(p.name) + '</b><span class="muted fig">' + amt(p.amount) + ' ' + esc(p.currency) + ', ' + n2(p.usdc) + ' USDC</span></div>' + steps(p) + mark(p.status, { sim: simRow(p) }) + '</div>').join('') + '</div></section>');
       const s = $('#start');
       if (s) s.addEventListener('click', () => act(s, 'Starting…', async () => { b = await api('/api/batches/' + b.id + '/run', {}); draw(); poll(); }));
       const sum = b.payouts.map((p) => p.name + ' ' + p.status).join(', ');
@@ -381,16 +381,16 @@
 
   /* ---------------- report ---------------- */
   function receipt(b, p) {
-    const rail = p.country === 'VN' ? 'VietQR' : 'PIX';
+    const rail = p.payable === false ? 'no payout rail' : RAIL[p.country];
     const tx = p.tx ? '<code>' + esc(p.tx) + '</code><br><a href="' + PA.explorer(p.tx) + '" target="_blank" rel="noopener noreferrer">Open on the Stellar testnet explorer<span class="vh"> (opens in a new tab)</span></a>' : '<span class="muted">No transaction was broadcast for this payout.</span>';
-    return '<article class="receipt chev-top" aria-label="Receipt for payout ' + esc(p.id) + '"><div class="head"><div style="min-width:0"><p class="note wrapany">Receipt, ' + esc(b.id) + '</p><h3 class="wrapany">' + nm(p.name, p.country) + '</h3></div>' + mark(p.status, { lg: true, sim: simRow(p) }) + '</div><dl>' +
+    return '<article class="receipt chev-top" aria-label="Receipt for payout ' + esc(p.id) + '"><div class="head"><div style="min-width:0"><p class="note wrapany">Receipt, ' + esc(b.id) + '</p><h3 class="wrapany">' + nm(p.name) + '</h3></div>' + mark(p.status, { lg: true, sim: simRow(p), icon: p.status === 'QR only' ? 'Queued' : p.status }) + '</div><dl>' +
       '<dt>Payout</dt><dd>' + esc(p.id) + '</dd><dt>Gaian order</dt><dd>' + (p.orderId ? '<code>' + esc(p.orderId) + '</code>' : '<span class="muted">No order</span>') + '</dd>' +
       '<dt>Amount</dt><dd class="fig">' + amt(p.amount) + '<span class="cur">' + esc(p.currency) + '</span> via ' + rail + '</dd>' +
       '<dt>Treasury cost</dt><dd class="fig">' + usdc(p.usdc) + (p.fee != null ? '<br><span class="muted">includes a fee of ' + n2(p.fee) + ' USD</span>' : '') + '</dd>' +
       '<dt>Stellar tx</dt><dd>' + tx + '</dd>' +
-      '<dt>Approved by</dt><dd>' + (b.approvedBy ? esc(b.approvedBy) + ', ' + time(b.approvedAt) : '<span class="muted">Not approved</span>') + '</dd>' +
+      '<dt>Approved by</dt><dd>' + (b.approvedBy ? esc(b.approverName) + ', ' + time(b.approvedAt) : '<span class="muted">Not approved</span>') + '</dd>' +
       '<dt>On-chain approval</dt><dd>' + chainLink(b.approvalTx) + '</dd><dt>On-chain receipt</dt><dd>' + chainLink(p.receiptTx) + '</dd>' +
-      '<dt>Fiat leg</dt><dd>Local payout <span class="sim">' + SIM + '</span></dd>' +
+      '<dt>QR code</dt><dd>' + qrLink(b, p) + '</dd><dt>Fiat leg</dt><dd>' + (p.payable === false ? 'None' : 'Local payout <span class="sim">' + SIM + '</span>') + '</dd>' +
       (p.error ? '<dt>Note</dt><dd>' + esc(p.error) + '</dd>' : '') + '</dl></article>';
   }
   H.report = async () => {
@@ -398,10 +398,10 @@
     if (!b) return show(noBatch());
     const count = (s) => b.payouts.filter((p) => p.status === s).length;
     const n = next(b);
-    const sum = [['Payouts', b.payouts.length], ['Settled', count('Settled')], ['Pending', count('Pending')], ['Failed', count('Failed')], ['Needs review', count('Needs review')], ['Quoted total, USDC', b.totalUSDC ? n2(b.totalUSDC) : '–']];
+    const sum = [['Payouts', b.payouts.length], ['Settled', count('Settled')], ['Pending', count('Pending')], ['Failed', count('Failed')], ['Needs review', count('Needs review')], ['QR only', count('QR only')], ['Quoted total, USDC', b.totalUSDC ? n2(b.totalUSDC) : '–']];
     show('<div class="no-print">' + batchHead(b) + (b.status === 'Done' ? '' : notice('This batch has not finished running, so the report is not final.', '<a class="btn btn--sm btn--ghost" href="' + url(n[0], b.id) + '">' + n[1] + '</a>', true)) +
       '<section class="sheet"><h2 class="vh">Summary</h2><dl class="totals">' + sum.map((x) => '<div><dt>' + x[0] + '</dt><dd class="fig">' + x[1] + '</dd></div>').join('') + '</dl><p style="margin-top:1.25rem"><a class="btn" href="/api/batches/' + encodeURIComponent(b.id) + '/report.csv" download>Download CSV</a></p></section></div>' +
-      (b.payouts.length ? '<div class="reportgrid"><section class="sheet picklist no-print"><h2>Payouts</h2>' + b.payouts.map((p, i) => '<button type="button" data-i="' + i + '" aria-pressed="' + !i + '"><span style="min-width:0"><b class="ell" title="' + esc(p.name) + '">' + nm(p.name, p.country) + '</b><span class="muted fig">' + amt(p.amount) + ' ' + esc(p.currency) + '</span></span>' + mark(p.status, { sim: simRow(p) }) + '</button>').join('') +
+      (b.payouts.length ? '<div class="reportgrid"><section class="sheet picklist no-print"><h2>Payouts</h2>' + b.payouts.map((p, i) => '<button type="button" data-i="' + i + '" aria-pressed="' + !i + '"><span style="min-width:0"><b class="ell" title="' + esc(p.name) + '">' + nm(p.name) + '</b><span class="muted fig">' + amt(p.amount) + ' ' + esc(p.currency) + '</span></span>' + mark(p.status, { sim: simRow(p), icon: p.status === 'QR only' ? 'Queued' : p.status }) + '</button>').join('') +
         '</section><div><div class="receipt-wrap" id="rwrap">' + receipt(b, b.payouts[0]) + '</div><p class="no-print" style="margin-top:1rem"><button type="button" class="btn btn--ghost btn--sm" id="print">Print receipt</button></p></div></div>' : ''));
     $$('.picklist button').forEach((x) => x.addEventListener('click', () => {
       $$('.picklist button').forEach((y) => y.setAttribute('aria-pressed', String(y === x)));
