@@ -1,7 +1,7 @@
 // WingpostPay: one treasury, one approval, local-currency payouts, a receipt for every payment.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { createHmac, randomBytes, randomUUID, timingSafeEqual, createHash } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { extname, join, normalize, sep } from 'node:path';
@@ -41,15 +41,10 @@ class Http extends Error { constructor(code, msg) { super(msg); this.code = code
 const need = (cond, code, msg) => { if (!cond) throw new Http(code, msg); };
 
 /* ---------- sessions and rate limit ---------- */
-const mac = (s) => createHmac('sha256', SESSION_SECRET).update(s).digest('base64url');
-const same = (a, b) => timingSafeEqual(createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest());
 const cookie = (value, age) => `wp=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}${PROD ? '; Secure' : ''}`;
-function session(req) {
-  const [body, sig] = (/(?:^|; )wp=([^;]+)/.exec(req.headers.cookie || '')?.[1] || '').split('.');
-  if (!sig || !same(sig, mac(body))) return null;
-  const s = JSON.parse(Buffer.from(body, 'base64url'));
-  return s.exp > Date.now() ? s : null;
-}
+const token = (req) => /(?:^|; )wp=([^;]+)/.exec(req.headers.cookie || '')?.[1] || '';
+// Behind one trusted proxy the last forwarded entry is the client; otherwise the header is ignored.
+const clientIp = (req) => (TRUST_PROXY && String(req.headers['x-forwarded-for'] || '').split(',').at(-1).trim()) || req.socket.remoteAddress;
 // shortcut: in-memory limiter, resets on restart and per instance; use a shared store if scaled out.
 const hits = new Map();
 function limit(key, max, ms) {
