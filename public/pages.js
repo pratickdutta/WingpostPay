@@ -8,9 +8,11 @@
   let me;
 
   /* ---------- shared pieces ---------- */
-  const operator = () => me.role === 'operator';
   const usdc = (v) => n2(v) + '<span class="cur">USDC</span>';
   const simRow = (p) => p.outcome !== 'default';
+  const RAIL = { VN: 'VietQR', BR: 'PIX', TH: 'PromptPay', PH: 'QR Ph', AR: 'Argentina QR', PE: 'Yape / Plin', ID: 'QRIS', CO: 'Colombia QR' };
+  const due = (b) => b.payouts.filter((p) => p.payable !== false);
+  const qrLink = (b, p) => '<a class="link" href="/api/batches/' + encodeURIComponent(b.id) + '/qr/' + encodeURIComponent(p.id) + '.svg" target="_blank" rel="noopener">QR<span class="vh"> code for ' + esc(p.name) + '</span></a>';
   const BSTAT = { Draft: 'Queued', Approved: 'Pending', Rejected: 'Failed', Running: 'Processing', Done: 'Queued' };
   // "Done" means the run ended, not that every payout settled.
   const batchMark = (s) => mark(s === 'Done' ? 'Run finished' : s, { icon: BSTAT[s] });
@@ -33,7 +35,7 @@
     $('#act-err').scrollIntoView({ block: 'nearest' });
   };
   const empty = (title, text, action) => '<section class="sheet empty"><h2>' + title + '</h2><p>' + text + '</p>' + (action || '') + '</section>';
-  const noBatch = () => empty('No batch yet', operator() ? 'Upload a payout CSV to start the first one.' : 'The payout operator has not uploaded a batch yet. It will appear here.', operator() ? '<a class="btn" href="upload.html">Upload payout CSV</a>' : '<a class="btn" href="dashboard.html">Back to the dashboard</a>');
+  const noBatch = () => empty('No batch yet', 'Add people or upload a CSV to start the first one. Batches that name you as approver appear here too.', '<a class="btn" href="upload.html">New batch</a>');
   const fail = (e) => {
     show(notice(e.message, '<button type="button" class="btn btn--sm btn--ghost" id="retry">Try again</button>') + '<p><a class="link" href="dashboard.html">Back to the dashboard</a></p>');
     $('#retry').addEventListener('click', () => location.reload());
@@ -56,7 +58,7 @@
     try { await fn(); }
     catch (e) { btn.disabled = false; btn.textContent = label; actError(e.message); }
   }
-  const batchHead = (b) => '<div class="row spread" style="margin-bottom:1rem"><p class="note wrapany">Batch ' + esc(b.id) + ', uploaded by ' + esc(b.uploader) + ', ' + time(b.createdAt) + '</p>' + batchMark(b.status) + '</div>';
+  const batchHead = (b) => '<div class="row spread" style="margin-bottom:1rem"><p class="note wrapany">Batch ' + esc(b.id) + ', uploaded by ' + esc(b.uploaderName) + ' (' + esc(PA.short(b.uploader)) + '), ' + time(b.createdAt) + '</p>' + batchMark(b.status) + '</div>';
 
   async function treasurySafe() { try { return await api('/api/treasury'); } catch (e) { return { error: e.message }; } }
   function treasuryBlock(t) {
@@ -84,17 +86,19 @@
   H.dashboard = async () => {
     const list = await api('/api/batches');
     const [b, t, kyc] = await Promise.all([currentBatch(list), treasurySafe(), kycBlock()]);
-    let cur = '<h2 class="h3">No batch yet</h2><p class="muted" style="margin-top:.5rem">' + (operator() ? 'Upload a payout CSV to start.' : 'Waiting for the payout operator to upload one.') + '</p>';
+    let cur = '<h2 class="h3">No batch yet</h2><p class="muted" style="margin-top:.5rem">Add people or upload a CSV to start.</p>';
+    const welcome = me.approver ? '' : '<div class="notice notice--info" role="status"><span>' + (me.approverOfMine ? 'You are an approver for another wallet. To send your own batches, name your approver too.' : 'Welcome. Name an approver wallet so your batches can be approved.') + '</span><a class="btn btn--sm btn--ghost" href="settings.html">Open settings</a></div>';
+    const account = '<p class="wrapany" style="margin-bottom:1.25rem"><b>' + esc(me.name || 'Your wallet') + '</b><br><code id="my-address">' + esc(me.address) + '</code></p>';
     if (b) {
-      const counts = ['Settled', 'Pending', 'Failed', 'Needs review', 'Processing', 'Queued'].map((s) => { const rows = b.payouts.filter((p) => p.status === s); return rows.length ? '<div class="count"><b>' + rows.length + '</b>' + mark(s, { sim: rows.some(simRow) }) + '</div>' : ''; }).join('');
+      const counts = ['Settled', 'Pending', 'Failed', 'Needs review', 'Processing', 'Queued', 'QR only'].map((s) => { const rows = b.payouts.filter((p) => p.status === s); return rows.length ? '<div class="count"><b>' + rows.length + '</b>' + mark(s, { sim: rows.some(simRow), icon: s === 'QR only' ? 'Queued' : s }) + '</div>' : ''; }).join('');
       const n = next(b);
       cur = '<p class="note">Current batch</p><h2 class="h3 wrapany" style="margin:.15rem 0 .5rem">' + esc(b.id) + '</h2>' + batchMark(b.status) +
         '<p class="muted" style="margin-top:.5rem">' + b.payouts.length + (b.payouts.length === 1 ? ' payout, ' : ' payouts, ') + (b.totalUSDC ? n2(b.totalUSDC) + ' USDC quoted' : 'not quoted yet') + '</p><div class="counts">' + counts + '</div><p class="row"><a class="btn btn--sm" href="' + url(n[0], b.id) + '">' + n[1] + '</a></p>';
     }
     const earlier = list.filter((x) => !b || x.id !== b.id).slice(0, 3);
-    show('<div class="desk"><section class="sheet chev-top" style="padding-top:2.5rem"><h2>Treasury</h2>' + treasuryBlock(t) +
+    show(welcome + '<div class="desk"><section class="sheet chev-top" style="padding-top:2.5rem">' + account + '<h2>Treasury</h2>' + treasuryBlock(t) +
       '<hr class="rule"><h3 style="font-size:1.35rem">Who can be paid</h3>' + kyc +
-      '<p class="row" style="margin-top:1.75rem">' + (operator() ? '<a class="btn" href="upload.html">Upload payout CSV</a>' : '') + '<a class="link" href="help.html#csv">CSV format</a></p></section>' +
+      '<p class="row" style="margin-top:1.75rem">' + '<a class="btn" href="upload.html">New batch</a><a class="link" href="help.html#csv">CSV format</a></p></section>' +
       '<div><section class="env env--cur" style="margin-top:0">' + cur + '</section>' +
       (earlier.length ? '<h2 class="h3" style="margin-top:2rem">Other batches</h2><ul>' + earlier.map((x) => '<li><a class="env" href="' + url(next(x)[0], x.id) + '"><span class="envl"><b class="wrapany">' + esc(x.id) + '</b><span class="fig">' + (x.totalUSDC ? usdc(x.totalUSDC) : 'Not quoted') + '</span></span><span class="envl" style="margin-top:.5rem"><span class="muted">' + x.recipients + ' recipients</span>' + batchMark(x.status) + '</span></a></li>').join('') + '</ul><p><a class="link" href="activity.html">All batches</a></p>' : '') +
       '</div></div>');
