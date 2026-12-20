@@ -1,16 +1,9 @@
-/* Home: pinned horizontal unfold, countersignature, hero stamp parallax. */
+/* Home: pinned horizontal unfold, countersignature. */
 (function () {
   'use strict';
   const { $, $$, reduce } = PA;
   const hh = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hh')) || 68;
   $$('[data-sig]').forEach((e) => { e.innerHTML = PA.signature; });
-
-  /* ---- hero stamp parallax at 0.85x ---- */
-  const stamp = $('.stamp-hero');
-  if (stamp && !reduce) {
-    let q = 0;
-    addEventListener('scroll', () => { if (q) return; q = requestAnimationFrame(() => { q = 0; if (scrollY < innerHeight * 1.5) stamp.style.setProperty('--par', (scrollY * 0.15).toFixed(1) + 'px'); }); }, { passive: true });
-  }
 
   /* ---- the unfold ---- */
   const U = $('.unfold'), stick = $('.unfold__stick'), track = $('.unfold__track'), folds = $$('.fold', track);

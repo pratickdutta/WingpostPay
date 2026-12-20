@@ -476,35 +476,33 @@ html.pre body { overflow: hidden; }
 .preload.out { opacity: 0; transition: opacity 200ms var(--out); pointer-events: none; }
 
 /* ---------- home ---------- */
-.hero { padding-block: clamp(2rem, 6vw, 5rem) clamp(2.5rem, 6vw, 5rem); position: relative; }
-.hero .display { grid-column: 3 / 11; }
-.hero .lead { grid-column: 3 / 10; margin-top: clamp(1.25rem, 2.5vw, 2rem); }
-.hero .acts { grid-column: 3 / 11; margin-top: 2rem; display: flex; flex-wrap: wrap; gap: .75rem 1.75rem; align-items: center; }
-.hero .margin { grid-column: 12 / 15; grid-row: 1 / span 3; padding-top: .75rem; }
-.stamp-hero { transform: translateY(var(--par, 0px)); will-change: transform; }
-.stamp-hero .perf { display: block; width: 100%; max-width: 15rem; }
-.stamp-hero .in { padding: 1.1rem 1rem 1.2rem; text-align: center; border: 1px solid var(--crease); }
-.stamp-hero .big { font: 250 clamp(2.6rem, 4vw, 3.6rem)/1 var(--f-disp); letter-spacing: -.02em; }
-.stamp-hero .u { font: 500 .8125rem var(--f-ui); letter-spacing: .04em; color: var(--grey); margin-top: .35rem; }
-.stamp-hero .pmk { position: absolute; right: -14px; bottom: -22px; width: 78px; color: var(--navy); transform: rotate(-10deg); opacity: .85; }
-.stamp-hero { position: relative; max-width: 15rem; }
-.dest { margin-top: 2.5rem; font-size: .875rem; color: var(--grey); position: relative; max-width: 15rem; }
-.dest li { padding: .6rem 0 .6rem 1.5rem; border-bottom: 1px solid var(--hair); position: relative; }
-.dest li::before { content: ""; position: absolute; left: 0; top: 1.05rem; width: .7rem; border-top: 1.5px dashed var(--navy); }
-.dest li b { color: var(--navy); font-weight: 600; display: block; }
-.dest::before { content: ""; position: absolute; left: 0; top: -1.5rem; height: calc(100% - 2.2rem + 1.5rem); border-left: 1.5px dashed var(--navy); }
+.hero { padding-block: clamp(1rem, 3vw, 2.5rem) clamp(2.5rem, 6vw, 5rem); }
+.banner { grid-column: 1 / -1; position: relative; display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: clamp(1.5rem, 4vw, 4rem); align-items: center; background: var(--leaf); border: 1px solid rgba(26, 44, 88, .08); box-shadow: var(--sheet-shadow); padding: clamp(2.25rem, 5vw, 4.5rem) clamp(1.25rem, 4vw, 4rem); }
+.banner__copy { min-width: 0; }
+.banner__kicker { font: italic 400 1.05rem var(--f-disp); color: var(--red-t); margin-bottom: 1rem; }
+.banner h1 { font-size: clamp(2.75rem, 6vw, 6.25rem); line-height: .96; }
+.banner .lead { margin-top: 1.5rem; }
+.banner .acts { margin-top: 2rem; display: flex; flex-wrap: wrap; gap: .75rem 1.75rem; align-items: center; }
+.hero { overflow-x: clip; }
+/* The envelope's open flap and wings reach past its box: the top margin and side gutters hold them. */
+.banner__art { min-width: 0; display: grid; justify-items: center; gap: clamp(2rem, 3.5vw, 2.75rem); }
+.flight-target { position: relative; z-index: 1; width: min(60%, 17rem); aspect-ratio: 1.52; margin-top: min(26%, 7.25rem); }
+.banner__route { width: 100%; max-width: 20rem; }
+.banner__route li { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .25rem 1rem; padding: .7rem 0; border-top: 1.5px dashed var(--navy); }
+.banner__route b { font-weight: 600; }
+.banner__route span { color: var(--grey); font-size: .875rem; }
+@media (max-width: 899px) {
+  .banner { grid-template-columns: minmax(0, 1fr); }
+  .banner__route { max-width: none; }
+}
 .steps7 { margin-top: clamp(2.5rem, 5vw, 4rem); grid-column: 3 / 14; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--gap); }
 .steps7 li { display: grid; gap: .6rem; justify-items: start; align-content: start; }
 .steps7 p { font-size: .875rem; line-height: 1.35; color: var(--grey); }
 .steps7 b { color: var(--navy); font-weight: 600; display: block; font-size: .9375rem; }
 @media (max-width: 1099px) {
-  .hero .display, .hero .lead, .hero .acts, .steps7 { grid-column: 1 / -1; }
-  .hero .margin { grid-column: 1 / -1; grid-row: auto; display: flex; flex-wrap: wrap; gap: 1.5rem 3rem; align-items: flex-start; margin-top: 2rem; }
-  .dest { margin-top: 0; } .dest::before { display: none; }
+  .steps7 { grid-column: 1 / -1; }
   .steps7 { grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); row-gap: 1.5rem; }
 }
-.hero .display { font-size: clamp(3.25rem, 8vw, 8.5rem); }
-@media (min-width: 1100px) { .hero .display { font-size: clamp(5rem, 7.2vw, 8.5rem); } }
 
 .chapter { padding-block: clamp(3rem, 8vw, 7rem); }
 .chapter > .wrap > h2 { max-width: 16ch; }
@@ -629,7 +627,6 @@ html.pre body { overflow: hidden; }
 @media (max-width: 767px) {
   :root { --hh: 60px; }
   .display { font-size: 3.25rem; }
-  .hero .display { font-size: 3.25rem; }
   .top { gap: .5rem; }
   .brand { font-size: 1.25rem; }
   .menu-btn span { display: none; }
@@ -643,7 +640,6 @@ html.pre body { overflow: hidden; }
   .pm__ink { animation: none !important; transform: rotate(90deg); }
   .flipper { transition: opacity 160ms linear; }
   .sign path, .sig-wrap path { stroke-dashoffset: 0 !important; }
-  .stamp-hero { transform: none !important; }
   .mail { transform: none !important; opacity: 1 !important; }
   .fold .cachet-land, .fold .fixed { opacity: 1 !important; }
   .fold .struck::after { transform: scaleX(1) !important; transition: none !important; }
