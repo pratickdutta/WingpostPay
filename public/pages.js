@@ -421,8 +421,36 @@
   };
 
   /* ---------------- settings ---------------- */
+  function fystackSection(f) {
+    if (!f.enabled) return '';
+    const head = '<section class="sheet" id="fystack"><h2>Treasury top-up from Fystack</h2>';
+    if (!f.admin) return head + '<p class="muted">The treasury is funded from a Fystack MPC wallet. Only the listed admin wallets can request a transfer.</p></section>';
+    const rows = f.topUps.map((t) => '<li class="envl" style="padding:.4rem 0;border-bottom:1px solid var(--hair)"><span class="fig">' + esc(t.amount) + ' <span class="cur">USDC</span></span><span class="muted wrapany">' + esc(t.status) + ', ' + time(t.created) + '</span></li>').join('');
+    return head + '<p class="muted">Held in the Fystack wallet: <span class="fig">' + (f.source ? esc(f.source.available) + ' USDC' : 'unavailable') + '</span>. Each transfer is approved in the Fystack dashboard.</p>' +
+      (f.error ? '<p class="rowerr">' + esc(f.error) + '</p>' : '') +
+      '<form id="topup" novalidate style="margin-top:1rem"><label class="field"><span class="lab">Amount, USDC (up to ' + esc(f.max) + ')</span><span class="frame"><input id="t-amount" type="number" min="0" step="any" inputmode="decimal"></span></label>' +
+      '<p class="err" id="t-err" role="alert"></p><p class="row" style="margin-top:1rem"><button class="btn" type="submit">Request transfer</button><button class="btn btn--ghost" type="button" id="t-refresh">Refresh status</button></p></form>' +
+      (rows ? '<ul style="margin-top:1rem">' + rows + '</ul>' : '') + '</section>';
+  }
+  function wireFystack() {
+    const form = $('#topup');
+    if (!form) return;
+    // One key per intended transfer: a retry of the same amount cannot send twice.
+    let key = crypto.randomUUID(), sent = '';
+    const redraw = (f) => { $('#fystack').outerHTML = fystackSection(f); wireFystack(); };
+    $('#t-refresh').addEventListener('click', (e) => act(e.target, 'Checking…', async () => redraw(await api('/api/fystack'))));
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const amount = $('#t-amount').value.trim(), err = $('#t-err'), btn = $('button[type=submit]', form);
+      if (sent && sent !== amount) key = crypto.randomUUID();
+      sent = amount; err.classList.remove('on'); btn.disabled = true;
+      try { redraw(await api('/api/fystack', { amount, key })); say('Transfer requested. Approve it in Fystack.'); }
+      catch (x) { err.textContent = x.message; err.classList.add('on'); btn.disabled = false; }
+    });
+  }
+
   H.settings = async () => {
-    const [cfg, t, kyc] = await Promise.all([api('/api/config'), treasurySafe(), kycBlock()]);
+    const [cfg, t, kyc, fy] = await Promise.all([api('/api/config'), treasurySafe(), kycBlock(), api('/api/fystack').catch(() => ({ enabled: false }))]);
     const kv = (rows) => '<dl class="kv">' + rows.map((x) => '<dt>' + x[0] + '</dt><dd>' + x[1] + '</dd>').join('') + '</dl>';
     show('<div class="setgrid"><section class="sheet"><h2>Your account</h2>' + kv([['Wallet', '<code>' + esc(me.address) + '</code>'], ['Member since', time(me.created)]]) +
       '<form id="profile" style="margin-top:1.5rem" novalidate><label class="field"><span class="lab">Display name</span><span class="frame"><input id="p-name" maxlength="80" value="' + esc(me.name) + '"></span></label>' +
@@ -430,7 +458,9 @@
       '<p class="hint">A second wallet that must approve your batches. It sees your batches once it signs in.</p><p class="err" id="p-err" role="alert"></p><p style="margin-top:1rem"><button class="btn" type="submit">Save</button></p></form></section>' +
       '<section class="sheet"><h2>KYC by country</h2>' + kyc + '</section>' +
       '<section class="sheet"><h2>Treasury</h2>' + (t.error ? '<p class="rowerr">Treasury unavailable. ' + esc(t.error) + '</p>' : kv([['Address', '<code>' + esc(t.address) + '</code>'], ['Balance', usdc(t.balanceUSDC)], ['Network', esc(t.network)], ['Signing', 'Stellar testnet key held by the server. Fystack signing is not integrated.']])) + '</section>' +
+      fystackSection(fy) +
       '<section class="sheet"><h2>Rules</h2>' + kv([['Approval', 'Every batch needs your approver wallet, which cannot be your own'], ['Threshold', 'Payouts above ' + amt(cfg.thresholdUSDC) + ' USDC are pointed out on review'], ['Treasury pays with', esc(cfg.sourceAsset)]]) + '</section></div>');
+    wireFystack();
     $('#profile').addEventListener('submit', async (e) => {
       e.preventDefault();
       const err = $('#p-err'), btn = $('#profile button');
