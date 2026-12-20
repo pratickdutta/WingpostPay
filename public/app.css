@@ -621,9 +621,18 @@ html.pre body { overflow: hidden; }
   .display { font-size: 3.25rem; }
   .top { gap: .5rem; }
   .brand { font-size: 1.25rem; }
+  .top > .link { display: none; }
+  .top-connect { padding-inline: .5rem; font-size: .8125rem; white-space: nowrap; }
   .menu-btn span { display: none; }
   .menu-btn { padding: 0 .75rem; }
 }
+
+@media (max-width: 380px) {
+  .top { padding-inline: .75rem; }
+  .brand { font-size: 1.05rem; }
+  .brand__mark { width: 24px; height: 24px; flex-basis: 24px; }
+}
+.menu-btn { flex: none; }
 
 /* ---------- reduced ---------- */
 @media (prefers-reduced-motion: reduce) {
