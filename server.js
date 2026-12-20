@@ -298,9 +298,16 @@ async function api(req, res, path, body) {
 }
 
 /* ---------- HTTP ---------- */
-const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.csv': 'text/csv; charset=utf-8' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.png': 'image/png', '.csv': 'text/csv; charset=utf-8' };
 // 'unsafe-inline' is for the pages' one-line preloader script and inline styles.
 const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
+// Wallet client libraries, served from node_modules so the CSP stays 'self'.
+const VENDOR = {
+  '/vendor/freighter-api.js': new URL('./node_modules/@stellar/freighter-api/build/index.min.js', import.meta.url),
+  '/vendor/albedo.js': new URL('./node_modules/@albedo-link/intent/lib/albedo.intent.js', import.meta.url),
+};
+const PRIVATE = /^\/(dashboard|upload|review|approve|run|report|activity|settings)\.html$/i;
 
 const decode = (p) => { try { return decodeURIComponent(p); } catch { throw new Http(400, 'Bad address.'); } };
 
@@ -313,11 +320,13 @@ export const server = createServer(async (req, res) => {
     const path = new URL(req.url, 'http://x').pathname;
     if (path.startsWith('/api/')) {
       res.setHeader('Cache-Control', 'no-store');
+      // The batch upload is the one route that carries a long list.
+      const max = path === '/api/batches' && auth.session(token(req)) ? 1048576 : 16384;
       let body = {};
       if (req.method === 'POST') {
         need((req.headers['content-type'] || '').startsWith('application/json'), 415, 'Send JSON.');
         const chunks = []; let size = 0;
-        for await (const c of req) { size += c.length; need(size <= 16384, 413, 'Request is too large.'); chunks.push(c); }
+        for await (const c of req) { size += c.length; need(size <= max, 413, 'Request is too large.'); chunks.push(c); }
         try { body = JSON.parse(Buffer.concat(chunks).toString() || '{}') || {}; } catch { throw new Http(400, 'Bad JSON.'); }
       }
       const out = await api(req, res, path, body);
@@ -325,6 +334,11 @@ export const server = createServer(async (req, res) => {
       res.setHeader('Content-Type', 'application/json');
       return res.end(JSON.stringify(out));
     }
+    if (VENDOR[path]) {
+      res.setHeader('Content-Type', TYPES['.js']);
+      return res.end(await readFile(VENDOR[path]));
+    }
+    if (PRIVATE.test(path) && !auth.session(token(req))) { res.writeHead(302, { Location: '/signin.html', 'Cache-Control': 'no-store' }); return res.end(); }
     const file = join(ROOT, normalize(path === '/' ? '/index.html' : decode(path)));
     need(file.startsWith(ROOT + sep), 404, 'Not found.');
     const data = await readFile(file).catch(() => { throw new Http(404, 'Not found.'); });
@@ -333,6 +347,10 @@ export const server = createServer(async (req, res) => {
   } catch (e) {
     if (!(e instanceof Http)) console.error(e.message);
     res.statusCode = e.code >= 400 && e.code < 600 ? e.code : 502;
+    if (e.code === 404 && !req.url.startsWith('/api/')) {
+      res.setHeader('Content-Type', TYPES['.html']);
+      return res.end(await readFile(join(ROOT, '404.html')));
+    }
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Cache-Control', 'no-store');
     // Upstream messages (Gaian, Horizon) help the operator; anything else stays generic.
@@ -341,6 +359,7 @@ export const server = createServer(async (req, res) => {
 });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  if (USERS.length < 2) console.warn('Set OPERATOR_NAME/PASSWORD and APPROVER_NAME/PASSWORD in .env, or nobody can sign in.');
+  if (!process.env.SESSION_SECRET) console.warn('SESSION_SECRET is not set: a restart drops pending sign-in challenges.');
+  if (PROD && !APP_DOMAIN) throw new Error('Set APP_DOMAIN in production: wallet sign-in is bound to it.');
   server.listen(Number(process.env.PORT || 3000), () => console.log('WingpostPay on http://localhost:' + server.address().port));
 }
