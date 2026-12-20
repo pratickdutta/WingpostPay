@@ -420,7 +420,7 @@ dialog.dlg::backdrop { background: rgba(26, 44, 88, .45); }
   .print-hide { display: none !important; }
   .receipt { box-shadow: none; border: 1px solid #000; clip-path: none !important; }
   .receipt-wrap, .reportgrid { display: block; }
-  main > .wrap > *:not(.reportgrid) { display: none !important; }
+  main > .wrap > .page-head { display: none !important; }
   .reportgrid > .picklist, .reportgrid .row { display: none !important; }
   .sheet, .receipt-wrap { box-shadow: none; }
 }

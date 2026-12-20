@@ -105,6 +105,9 @@ test('register, build a multi-country batch, approve with a second wallet, run, 
   await expect(a.getByText('Run finished.')).toBeVisible({ timeout: 60000 });
   await a.goto('/report.html?nopre&batch=' + id);
   await expect(a.locator('.totals')).toContainText('14');
+  await a.emulateMedia({ media: 'print' });
+  await expect(a.locator('#rwrap .receipt')).toBeVisible();
+  await a.emulateMedia({ media: 'screen' });
   const csv = await (await a.request.get(`/api/batches/${id}/report.csv`)).text();
   expect(csv.split('\r\n')).toHaveLength(16);
 
