@@ -184,3 +184,20 @@ test('the approver is fixed at upload, lists match access, and unusable uploads 
   assert.equal((await call('/dashboard.html%3A%3A%24DATA')).status, 404);
   assert.equal((await call(`/api/batches/${b.id}/refresh`, {}, owner.cookie)).status, 409, 'not run yet');
 });
+
+test('deposit: only the signed-in wallet paying USDC to the treasury is submitted', async () => {
+  const { Keypair: K, Networks, TransactionBuilder, Account, Asset, Operation } = await import('@stellar/stellar-sdk');
+  const me = K.random(), who = await signIn(me);
+  assert.equal((await call('/api/deposit', { amount: '-1' }, who.cookie)).status, 400);
+  const { transaction } = await (await call('/api/deposit', { amount: '5' }, who.cookie)).json();
+  const tx = TransactionBuilder.fromXDR(transaction, Networks.TESTNET);
+  tx.sign(me);
+  assert.equal((await call('/api/deposit', { transaction: tx.toXDR() }, who.cookie)).status, 200);
+  const other = await signIn(K.random());
+  assert.equal((await call('/api/deposit', { transaction: tx.toXDR() }, other.cookie)).status, 400, 'someone else');
+  const { USDC } = await import('./lib/stellar.js');
+  const wrong = new TransactionBuilder(new Account(me.publicKey(), '1'), { fee: '100', networkPassphrase: Networks.TESTNET })
+    .addOperation(Operation.payment({ destination: K.random().publicKey(), asset: USDC, amount: '5' })).setTimeout(60).build();
+  wrong.sign(me);
+  assert.equal((await call('/api/deposit', { transaction: wrong.toXDR() }, who.cookie)).status, 400, 'wrong destination');
+});

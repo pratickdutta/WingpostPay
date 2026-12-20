@@ -82,6 +82,29 @@
 
   const H = {};
 
+  const depositForm = '<form id="deposit" novalidate style="margin-top:1.25rem"><label class="field"><span class="lab">Add USDC from your wallet</span><span class="frame"><input id="d-amount" type="number" min="0" step="any" inputmode="decimal" placeholder="10"></span></label>' +
+    '<p class="hint">Testnet only. This is a shared demo treasury: any approved batch can spend it.</p><p class="err" id="d-err" role="alert"></p><p style="margin-top:.75rem"><button class="btn btn--ghost btn--sm" type="submit">Add USDC</button></p></form>';
+  function wireDeposit() {
+    $('#deposit').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const err = $('#d-err'), btn = $('button', e.target), amount = $('#d-amount').value.trim();
+      err.classList.remove('on'); btn.disabled = true; btn.textContent = 'Waiting for your wallet…';
+      try {
+        const { transaction } = await api('/api/deposit', { amount });
+        let id = 'freighter';
+        try { id = localStorage.getItem('wp_wallet') || id; } catch (x) { /* storage blocked */ }
+        const wallet = PAWallets.find((w) => w.id === id) || PAWallets[0];
+        if ((await wallet.connect()) !== me.address) throw new Error('Select the account you signed in with, then try again.');
+        await api('/api/deposit', { transaction: await wallet.sign(transaction, me.address) });
+        await H.dashboard();
+        say(amount + ' USDC added to the treasury');
+      } catch (x) {
+        err.textContent = (x && x.message) || 'The wallet request was rejected or failed.'; err.classList.add('on');
+        btn.disabled = false; btn.textContent = 'Add USDC';
+      }
+    });
+  }
+
   /* ---------------- dashboard ---------------- */
   H.dashboard = async () => {
     const list = await api('/api/batches');
@@ -96,13 +119,14 @@
         '<p class="muted" style="margin-top:.5rem">' + b.payouts.length + (b.payouts.length === 1 ? ' payout, ' : ' payouts, ') + (b.totalUSDC ? n2(b.totalUSDC) + ' USDC quoted' : 'not quoted yet') + '</p><div class="counts">' + counts + '</div><p class="row"><a class="btn btn--sm" href="' + url(n[0], b.id) + '">' + n[1] + '</a></p>';
     }
     const earlier = list.filter((x) => !b || x.id !== b.id).slice(0, 3);
-    show(welcome + '<div class="desk"><section class="sheet chev-top" style="padding-top:2.5rem">' + account + '<h2>Treasury</h2>' + treasuryBlock(t) +
+    show(welcome + '<div class="desk"><section class="sheet chev-top" style="padding-top:2.5rem">' + account + '<h2>Treasury</h2>' + treasuryBlock(t) + depositForm +
       '<hr class="rule"><h3 style="font-size:1.35rem">Who can be paid</h3>' + kyc +
       '<p class="row" style="margin-top:1.75rem">' + '<a class="btn" href="upload.html">New batch</a><a class="link" href="help.html#csv">CSV format</a></p></section>' +
       '<div><section class="env env--cur" style="margin-top:0">' + cur + '</section>' +
       (earlier.length ? '<h2 class="h3" style="margin-top:2rem">Other batches</h2><ul>' + earlier.map((x) => '<li><a class="env" href="' + url(next(x)[0], x.id) + '"><span class="envl"><b class="wrapany">' + esc(x.id) + '</b><span class="fig">' + (x.totalUSDC ? usdc(x.totalUSDC) : 'Not quoted') + '</span></span><span class="envl" style="margin-top:.5rem"><span class="muted">' + esc(x.recipients) + ' recipients</span>' + batchMark(x.status) + '</span></a></li>').join('') + '</ul><p><a class="link" href="activity.html">All batches</a></p>' : '') +
       '</div></div>');
     wireCopy();
+    wireDeposit();
   };
 
   /* ---------------- upload ---------------- */

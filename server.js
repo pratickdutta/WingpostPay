@@ -24,9 +24,9 @@ const MAX_XLM = Number(process.env.MAX_XLM_PER_PAYOUT || 2000);
 const DAILY_CAP = Number(process.env.DAILY_USDC_CAP || 5000);
 const TRUST_PROXY = process.env.TRUST_PROXY === '1';
 const APP_DOMAIN = process.env.APP_DOMAIN || '';
-// Optional allow-list. Without it, one person holding two wallets can upload and approve.
+// Allow-list, or * for an open demo. Open means one person holding two wallets can upload and approve.
 const APPROVERS = (process.env.APPROVER_WALLETS || '').split(',').map((a) => a.trim()).filter(Boolean);
-const allowedApprover = (a) => !APPROVERS.length || APPROVERS.includes(a);
+const allowedApprover = (a) => !APPROVERS.length || APPROVERS.includes('*') || APPROVERS.includes(a);
 
 // shortcut: whole batch stored as one JSON column, split into tables if batches grow or need querying.
 const db = new DatabaseSync(process.env.DB_FILE || 'wingpostpay.db');
@@ -222,6 +222,24 @@ async function topUp(me, body) {
   return fystackState(me);
 }
 
+async function deposit(me, body) {
+  limit('deposit:' + me, 10, 60000);
+  try {
+    if (typeof body.transaction === 'string') return { hash: await stellar.submitDeposit(body.transaction, me) };
+    const amount = String(body.amount ?? '').trim();
+    need(/^\d{1,9}(\.\d{1,7})?$/.test(amount) && Number(amount) > 0, 400, 'Enter a USDC amount.');
+    return { transaction: await stellar.depositTx(me, amount) };
+  } catch (e) {
+    if (e instanceof Http) throw e;
+    const codes = JSON.stringify(e.response?.data?.extras?.result_codes || '');
+    need(!/underfunded/.test(codes), 400, 'Your wallet does not hold that much USDC.');
+    need(!/no_trust/.test(codes), 400, 'Your wallet needs a USDC trustline first.');
+    need(e.response?.status !== 404, 400, 'This wallet has no testnet account yet. Fund it with Friendbot first.');
+    console.error('deposit failed:', e.message, codes);
+    throw new Http(400, 'The deposit was not accepted. Nothing was added.');
+  }
+}
+
 /* ---------- API ---------- */
 const OUTCOMES = ['default', 'pending', 'fail', 'paidbutfailed'];
 let running = false;
@@ -261,6 +279,7 @@ async function api(req, res, path, body) {
   }
   if (path === '/api/config') return { contractId: process.env.CONTRACT_ID || null, thresholdUSDC: THRESHOLD, sourceAsset: process.env.SOURCE_ASSET === 'XLM' ? 'XLM' : 'USDC' };
   if (path === '/api/treasury') return stellar.treasury();
+  if (path === '/api/deposit' && post) return deposit(me.address, body);
   if (path === '/api/fystack' && !post) return fystackState(me.address);
   if (path === '/api/fystack' && post) return topUp(me.address, body);
   if (path === '/api/kyc') {
