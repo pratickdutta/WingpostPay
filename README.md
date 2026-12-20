@@ -91,17 +91,110 @@ npm run setup                               # testnet treasury, USDC trustline, 
 npm start                                   # http://localhost:3000
 ```
 
-Then fund the treasury with testnet USDC from [faucet.circle.com](https://faucet.circle.com) (Stellar testnet), or set `SOURCE_ASSET=XLM` to pay with friendbot XLM. Finish the KYC link that setup prints.
+`npm run setup` prints a KYC link for the Gaian user; finish it. Then fund the treasury with testnet USDC from [faucet.circle.com](https://faucet.circle.com) (Stellar testnet), or set `SOURCE_ASSET=XLM`.
 
-`public/sample-payouts.csv` has five test rows with valid QR checksums. Replace them with your recipients' real names and QR strings.
+## Environment variables
+
+| Name | Needed | Meaning |
+|---|---|---|
+| `GAIAN_API_KEY`, `GAIAN_API_SECRET` | For quotes and payouts | Gaian sandbox credentials |
+| `GAIAN_USER_ID` | Added by setup | Gaian user that passed KYC |
+| `STELLAR_SECRET` | Added by setup | Testnet treasury key |
+| `APPROVER_SECRET`, `CONTRACT_ID` | Optional, added by setup | On-chain registry |
+| `SESSION_SECRET` | Added by setup | Derives the sign-in challenge key |
+| `APP_DOMAIN` | **Required in production** | Public host name; sign-in is bound to it |
+| `NODE_ENV=production` | Production | Secure cookies and HSTS |
+| `TRUST_PROXY=1` | Behind one reverse proxy | Rate limits use the forwarded client address |
+| `PORT` | No (3000) | Listening port |
+| `DB_FILE` | No (`wingpostpay.db`) | SQLite file |
+| `SOURCE_ASSET` | No (`USDC`) | `USDC` or `XLM` |
+| `MAX_XLM_PER_PAYOUT` | No (2000) | XLM ceiling per payout |
+| `APPROVAL_THRESHOLD_USDC` | No (500) | Payouts above this are pointed out |
+| `APPROVER_WALLETS` | No (any) | Comma-separated wallets allowed to approve |
+| `MAX_BATCH_ROWS` | No (1000) | Resource ceiling per batch |
+| `DAILY_USDC_CAP` | No (5000) | Total all wallets can approve in 24 hours |
+
+## Wallet setup (Varial, formerly Freighter, testnet)
+
+1. Install the extension from [varialwallet.com](https://varialwallet.com/) and create a wallet. Keep the recovery phrase private; WingpostPay never asks for it.
+2. In Varial, switch the network to **Test Net**.
+3. Create a second account in Varial. It will be the approver.
+4. No XLM is needed to sign in: the sign-in message is never submitted to the network.
+
+Varial signs with whichever account is selected. If you switch accounts while signed in, the app signs you out when the tab regains focus.
+
+## Manual testing
+
+### First-time registration
+
+1. Open `http://localhost:3000/signin.html` and press **Connect Varial**.
+2. Approve the connection, then sign the message.
+3. The dashboard shows your address and a welcome notice.
+
+### Returning sign-in, session and logout
+
+1. Reload the dashboard: you stay signed in (sessions last 8 hours).
+2. Press **Disconnect** (under Contents on narrow screens), then connect again: the same account and batches return.
+3. Open `/dashboard.html` while signed out: you are sent to the wallet screen.
+4. Reject the signature in the wallet: an error shows and nobody is signed in.
+
+### QR testing
+
+1. Sign in with account B once and copy its address. Sign in with account A, open **Settings**, and save B as approver.
+2. Open **New batch**. One country: add `VN`, one person, bank BIN `970407`, an account number, an amount. Press **Generate QR codes and check**, then open the **QR** link.
+3. Several countries: add `BR` (PIX key, city), `TH` (10-digit phone) and any other country such as `JP` (reference only, marked QR only).
+4. Large list: use **Add several** (up to 200 per click), or import a CSV.
+5. Errors: a 5-digit bank BIN, a zero amount, an altered QR string, or a `BR` row holding a Vietnamese QR are each rejected with a reason.
+6. To check a QR's data, scan it with a phone camera; the text matches the QR string column. A generated QR is well formed, but only a real account number or key can receive money.
+
+For a payout the Gaian sandbox accepts, load `public/sample-payouts.csv` or paste the sandbox QR strings from [Gaian's test data](https://developer.gaian.network/v2/introduction.md).
+
+### Dashboard and end to end
+
+- [ ] New wallet: welcome notice, no batches.
+- [ ] Returning wallet: own batches listed.
+- [ ] A third wallet cannot open another's batch URL ("Batch not found").
+- [ ] Review: get quotes.
+- [ ] Sign in as B, open **Approve**, approve the batch.
+- [ ] Sign in as A, open **Run**, start execution.
+- [ ] Report: statuses, explorer links, CSV download.
+
+## Automated tests
+
+```bash
+npm test                            # unit and API tests
+npx playwright install chromium     # once
+npm run test:e2e                    # browser journeys
+(cd contract && cargo test --lib)   # contract
+```
+
+The tests run offline against stubs for Horizon, Soroban and Gaian (`e2e/stubs.js`). The wallet in the browser tests is a throwaway key behind the xBull interface, injected by the test. The app has no test mode: the server verifies a real signature.
+
+| Kind | What it covers |
+|---|---|
+| Automated | Sign-in (replay, wrong key, expiry), isolation, QR building and decoding, row limits, full batch journey against stubs |
+| Manual wallet | Varial, xBull, Rabet and Albedo prompts with the real wallet |
+| Testnet | Real quotes, approval, Stellar transfer and Gaian sandbox verification (needs your keys) |
+| Production verification | HTTPS, cookies, `APP_DOMAIN`, proxy setting, backups on the deployed host |
+
+## Deployment
+
+1. Use a host that runs a long-lived Node process with a persistent disk (the database is a SQLite file). Serverless hosting will not work.
+2. Run one instance.
+3. Set the variables above on the host, with `NODE_ENV=production`, `APP_DOMAIN`, and `TRUST_PROXY=1` if a proxy terminates TLS.
+4. Serve over HTTPS.
+5. Start with `npm start`.
+6. Back up the database file and test that a copy restores.
 
 ## Safety rules built in
 
-- The uploader cannot approve their own batch.
+- Sign-in needs a signature over a server challenge that expires in 5 minutes and works once.
+- A wallet sees only its own batches and those that name it as approver.
+- The uploading wallet cannot approve its own batch.
 - The server checks every Gaian transaction (source, destination, asset, amount, memo, fee) before signing it.
 - A payout is marked Processing and its hash is saved before money moves. It is never sent twice, including after a restart.
 - A price that moves more than 2% after approval stops that payout for review.
-- Keys stay on the server. Sessions are HttpOnly, SameSite=Strict cookies; login is rate limited.
+- Keys stay on the server. Sessions are HttpOnly, SameSite=Strict cookies, revoked on logout; requests are rate limited.
 
 ## Layout
 
