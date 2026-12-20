@@ -6,7 +6,7 @@ WingpostPay lets a small NGO, DAO or remote team pay people in different countri
 
 Built for the Stellar **Payments with Fystack & Gaian** track.
 
-**[Project report (PDF)](docs/WingpostPay-Project-Report.pdf)**
+**[Live demo](https://wingpostpay.up.railway.app)** (Stellar testnet) · **[Project report (PDF)](docs/WingpostPay-Project-Report.pdf)**
 
 ![Home](docs/screenshots/home.png)
 
