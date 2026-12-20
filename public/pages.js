@@ -18,7 +18,7 @@
   const batchMark = (s) => mark(s === 'Done' ? 'Run finished' : s, { icon: BSTAT[s] });
   const url = (pg, id) => pg + '.html?batch=' + encodeURIComponent(id);
   // Where a batch goes next, by its state.
-  const next = (b) => b.status === 'Draft' ? (b.totalUSDC ? ['approve', 'Go to approval'] : ['review', 'Review and quote'])
+  const next = (b) => b.status === 'Draft' ? ((b.payouts ? due(b).every((p) => p.quoteId) : b.quoted) && b.totalUSDC ? ['approve', 'Go to approval'] : ['review', 'Review and quote'])
     : b.status === 'Rejected' ? ['review', 'View batch'] : b.status === 'Done' ? ['report', 'Open report'] : ['run', 'Go to run'];
 
   // Replace the view, keeping keyboard focus on the same control.
@@ -100,7 +100,7 @@
       '<hr class="rule"><h3 style="font-size:1.35rem">Who can be paid</h3>' + kyc +
       '<p class="row" style="margin-top:1.75rem">' + '<a class="btn" href="upload.html">New batch</a><a class="link" href="help.html#csv">CSV format</a></p></section>' +
       '<div><section class="env env--cur" style="margin-top:0">' + cur + '</section>' +
-      (earlier.length ? '<h2 class="h3" style="margin-top:2rem">Other batches</h2><ul>' + earlier.map((x) => '<li><a class="env" href="' + url(next(x)[0], x.id) + '"><span class="envl"><b class="wrapany">' + esc(x.id) + '</b><span class="fig">' + (x.totalUSDC ? usdc(x.totalUSDC) : 'Not quoted') + '</span></span><span class="envl" style="margin-top:.5rem"><span class="muted">' + x.recipients + ' recipients</span>' + batchMark(x.status) + '</span></a></li>').join('') + '</ul><p><a class="link" href="activity.html">All batches</a></p>' : '') +
+      (earlier.length ? '<h2 class="h3" style="margin-top:2rem">Other batches</h2><ul>' + earlier.map((x) => '<li><a class="env" href="' + url(next(x)[0], x.id) + '"><span class="envl"><b class="wrapany">' + esc(x.id) + '</b><span class="fig">' + (x.totalUSDC ? usdc(x.totalUSDC) : 'Not quoted') + '</span></span><span class="envl" style="margin-top:.5rem"><span class="muted">' + esc(x.recipients) + ' recipients</span>' + batchMark(x.status) + '</span></a></li>').join('') + '</ul><p><a class="link" href="activity.html">All batches</a></p>' : '') +
       '</div></div>');
     wireCopy();
   };
@@ -131,8 +131,8 @@
     const about = (c) => (c.rail ? 'Payout over ' + c.rail : 'QR only: no payout rail');
     show('<section class="sheet"><h2>Add people by country</h2><p class="muted">Pick as many countries as you need. Money can be sent to the eight markets with a payout rail; other countries get a reference QR that is stored but not paid.</p>' +
       '<div class="rowtools" style="margin-top:1rem"><label class="field" style="flex:1 1 16rem"><span class="lab">Country</span><span class="frame"><select id="country">' +
-      '<optgroup label="Can be paid">' + countries.filter((c) => c.rail).map((c) => '<option value="' + c.code + '">' + esc(c.name) + ' (' + c.currency + ')</option>').join('') + '</optgroup>' +
-      '<optgroup label="QR only">' + countries.filter((c) => !c.rail).map((c) => '<option value="' + c.code + '">' + esc(c.name) + ' (' + c.currency + ')</option>').join('') + '</optgroup></select></span></label>' +
+      '<optgroup label="Can be paid">' + countries.filter((c) => c.rail).map((c) => '<option value="' + esc(c.code) + '">' + esc(c.name) + ' (' + esc(c.currency) + ')</option>').join('') + '</optgroup>' +
+      '<optgroup label="QR only">' + countries.filter((c) => !c.rail).map((c) => '<option value="' + esc(c.code) + '">' + esc(c.name) + ' (' + esc(c.currency) + ')</option>').join('') + '</optgroup></select></span></label>' +
       '<button type="button" class="btn btn--ghost" id="add-country">Add country</button></div><div id="groups"></div>' +
       '<p class="err" id="bd-err" role="alert"></p><p style="margin-top:1rem"><button type="button" class="btn" id="build" disabled>Generate QR codes and check</button> <span class="muted" id="count" aria-live="polite"></span></p></section>' +
       '<section class="sheet"><h2>Or import a CSV</h2><div class="drop" id="drop"><p class="muted">Columns: name, country, qr, amount, currency. <a href="help.html#csv">See the format</a>.</p>' +
@@ -194,8 +194,8 @@
       btn.disabled = true; btn.textContent = 'Checking…';
       try {
         const b = await api('/api/batches', body);
-        history.replaceState(null, '', url('upload', b.id));
-        linkDesks(b.id); draw(b); say(b.payouts.length + ' rows accepted, ' + b.rejected.length + ' rejected, ' + b.flags.length + ' flagged');
+        if (b.payouts.length) { history.replaceState(null, '', url('upload', b.id)); linkDesks(b.id); }
+        draw(b); say(b.payouts.length + ' rows accepted, ' + b.rejected.length + ' rejected, ' + b.flags.length + ' flagged');
         parsed.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
       } catch (e) { parsed.innerHTML = ''; bad(e.message, errEl); }
       btn.disabled = false; btn.textContent = text;
@@ -325,7 +325,11 @@
         '<dialog class="dlg" id="rej-dlg" aria-labelledby="rj-h"><form method="dialog"><h2 id="rj-h" class="h3">Reject this batch?</h2><p class="muted" style="margin:.5rem 0 1rem">It cannot be approved afterwards. The uploader has to create it again.</p><div class="row" style="justify-content:flex-end"><button class="btn btn--ghost" value="cancel">Cancel</button><button class="btn btn--red" value="ok">Reject batch</button></div></form></dialog>');
       if (fresh) requestAnimationFrame(() => requestAnimationFrame(() => $('#sign').classList.add('drawn')));
       const a = $('#approve'), r = $('#reject'), dlg = $('#rej-dlg');
-      if (a) a.addEventListener('click', () => act(a, 'Signing…', async () => { b = await api('/api/batches/' + b.id + '/approve', { digest: b.digest }); draw(true); say('Batch approved'); }));
+      if (a) a.addEventListener('click', () => act(a, 'Signing…', async () => {
+        r.disabled = true;
+        try { b = await api('/api/batches/' + b.id + '/approve', { digest: b.digest }); } finally { r.disabled = false; }
+        draw(true); say('Batch approved');
+      }));
       if (r) r.addEventListener('click', () => { dlg.returnValue = ''; dlg.showModal(); });
       dlg.addEventListener('close', () => { if (dlg.returnValue === 'ok') act(r, 'Rejecting…', async () => { b = await api('/api/batches/' + b.id + '/reject', {}); draw(); say('Batch rejected'); }); });
     }
@@ -362,7 +366,8 @@
         due(b).map((p) => '<div class="runrow"><div class="who2"><b title="' + esc(p.name) + '">' + nm(p.name) + '</b><span class="muted fig">' + amt(p.amount) + ' ' + esc(p.currency) + ', ' + n2(p.usdc) + ' USDC</span></div>' + steps(p) + mark(p.status, { sim: simRow(p) }) + '</div>').join('') + '</div></section>');
       const s = $('#start');
       if (s) s.addEventListener('click', () => act(s, 'Starting…', async () => { b = await api('/api/batches/' + b.id + '/run', {}); draw(); poll(); }));
-      const sum = b.payouts.map((p) => p.name + ' ' + p.status).join(', ');
+      // Counts only: reading every name aloud on each change is unusable for long batches.
+      const sum = [...new Set(b.payouts.map((p) => p.status))].map((s) => b.payouts.filter((p) => p.status === s).length + ' ' + s).join(', ');
       if (last && sum !== last) say(sum);
       last = sum;
     }
@@ -383,7 +388,7 @@
   function receipt(b, p) {
     const rail = p.payable === false ? 'no payout rail' : RAIL[p.country];
     const tx = p.tx ? '<code>' + esc(p.tx) + '</code><br><a href="' + PA.explorer(p.tx) + '" target="_blank" rel="noopener noreferrer">Open on the Stellar testnet explorer<span class="vh"> (opens in a new tab)</span></a>' : '<span class="muted">No transaction was broadcast for this payout.</span>';
-    return '<article class="receipt chev-top" aria-label="Receipt for payout ' + esc(p.id) + '"><div class="head"><div style="min-width:0"><p class="note wrapany">Receipt, ' + esc(b.id) + '</p><h3 class="wrapany">' + nm(p.name) + '</h3></div>' + mark(p.status, { lg: true, sim: simRow(p), icon: p.status === 'QR only' ? 'Queued' : p.status }) + '</div><dl>' +
+    return '<article class="receipt chev-top" aria-label="Receipt for payout ' + esc(p.id) + '"><div class="head"><div style="min-width:0"><p class="rcpt-brand"><img src="wingpost-mark.svg" alt="" width="28" height="28">Wingpost<b>Pay</b></p><p class="note wrapany">Receipt, ' + esc(b.id) + '</p><h3 class="wrapany">' + nm(p.name) + '</h3></div>' + mark(p.status, { lg: true, sim: simRow(p), icon: p.status === 'QR only' ? 'Queued' : p.status }) + '</div><dl>' +
       '<dt>Payout</dt><dd>' + esc(p.id) + '</dd><dt>Gaian order</dt><dd>' + (p.orderId ? '<code>' + esc(p.orderId) + '</code>' : '<span class="muted">No order</span>') + '</dd>' +
       '<dt>Amount</dt><dd class="fig">' + amt(p.amount) + '<span class="cur">' + esc(p.currency) + '</span> via ' + rail + '</dd>' +
       '<dt>Treasury cost</dt><dd class="fig">' + usdc(p.usdc) + (p.fee != null ? '<br><span class="muted">includes a fee of ' + n2(p.fee) + ' USD</span>' : '') + '</dd>' +
@@ -400,7 +405,7 @@
     const n = next(b);
     const sum = [['Payouts', b.payouts.length], ['Settled', count('Settled')], ['Pending', count('Pending')], ['Failed', count('Failed')], ['Needs review', count('Needs review')], ['QR only', count('QR only')], ['Quoted total, USDC', b.totalUSDC ? n2(b.totalUSDC) : '–']];
     show('<div class="no-print">' + batchHead(b) + (b.status === 'Done' ? '' : notice('This batch has not finished running, so the report is not final.', '<a class="btn btn--sm btn--ghost" href="' + url(n[0], b.id) + '">' + n[1] + '</a>', true)) +
-      '<section class="sheet"><h2 class="vh">Summary</h2><dl class="totals">' + sum.map((x) => '<div><dt>' + x[0] + '</dt><dd class="fig">' + x[1] + '</dd></div>').join('') + '</dl><p style="margin-top:1.25rem"><a class="btn" href="/api/batches/' + encodeURIComponent(b.id) + '/report.csv" download>Download CSV</a></p></section></div>' +
+      '<section class="sheet"><h2 class="vh">Summary</h2><dl class="totals">' + sum.map((x) => '<div><dt>' + x[0] + '</dt><dd class="fig">' + x[1] + '</dd></div>').join('') + '</dl><p style="margin-top:1.25rem"><a class="btn" href="/api/batches/' + encodeURIComponent(b.id) + '/report.csv" download>Download CSV</a>' + (b.status === 'Done' && b.role === 'operator' && count('Pending') ? ' <button type="button" class="btn btn--ghost" id="refresh">Refresh pending payouts</button>' : '') + '</p></section></div>' +
       (b.payouts.length ? '<div class="reportgrid"><section class="sheet picklist no-print"><h2>Payouts</h2>' + b.payouts.map((p, i) => '<button type="button" data-i="' + i + '" aria-pressed="' + !i + '"><span style="min-width:0"><b class="ell" title="' + esc(p.name) + '">' + nm(p.name) + '</b><span class="muted fig">' + amt(p.amount) + ' ' + esc(p.currency) + '</span></span>' + mark(p.status, { sim: simRow(p), icon: p.status === 'QR only' ? 'Queued' : p.status }) + '</button>').join('') +
         '</section><div><div class="receipt-wrap" id="rwrap">' + receipt(b, b.payouts[0]) + '</div><p class="no-print" style="margin-top:1rem"><button type="button" class="btn btn--ghost btn--sm" id="print">Print receipt</button></p></div></div>' : ''));
     $$('.picklist button').forEach((x) => x.addEventListener('click', () => {
@@ -408,6 +413,7 @@
       $('#rwrap').innerHTML = receipt(b, b.payouts[+x.dataset.i]);
       if (innerWidth < 1024) $('#rwrap').scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
     }));
+    const rf = $('#refresh'); if (rf) rf.addEventListener('click', () => act(rf, 'Asking Gaian…', async () => { await api('/api/batches/' + b.id + '/refresh', {}); await H.report(); }));
     const pr = $('#print'); if (pr) pr.addEventListener('click', () => print());
   };
 
@@ -416,7 +422,7 @@
     const list = await api('/api/batches');
     if (!list.length) return show(noBatch());
     show('<section class="sheet"><h2>Batches</h2><div class="tablewrap"><table class="ledger"><caption class="vh">Batch history</caption><thead><tr><th scope="col">Batch</th><th scope="col">Uploaded</th><th scope="col" class="n">Recipients</th><th scope="col" class="n">USDC</th><th scope="col">Approved by</th><th scope="col">Status</th></tr></thead><tbody>' +
-      list.map((b) => '<tr class="tall"><th scope="row" class="nm" data-k="name"><a class="link wrapany" href="' + url(next(b)[0], b.id) + '">' + esc(b.id) + '</a></th><td data-label="Uploaded">' + time(b.createdAt) + ', ' + esc(b.uploaderName) + '</td><td class="n" data-label="Recipients">' + b.recipients + '</td><td class="n" data-k="amt">' + (b.totalUSDC ? usdc(b.totalUSDC) : '–') + '</td><td data-label="Approved by">' + (b.approvedBy ? esc(b.approvedByName) : '–') + '</td><td data-k="mark">' + batchMark(b.status) + '</td></tr>').join('') +
+      list.map((b) => '<tr class="tall"><th scope="row" class="nm" data-k="name"><a class="link wrapany" href="' + url(next(b)[0], b.id) + '">' + esc(b.id) + '</a></th><td data-label="Uploaded">' + time(b.createdAt) + ', ' + esc(b.uploaderName) + '</td><td class="n" data-label="Recipients">' + esc(b.recipients) + '</td><td class="n" data-k="amt">' + (b.totalUSDC ? usdc(b.totalUSDC) : '–') + '</td><td data-label="Approved by">' + (b.approvedBy ? esc(b.approvedByName) : '–') + '</td><td data-k="mark">' + batchMark(b.status) + '</td></tr>').join('') +
       '</tbody></table></div></section>');
   };
 
@@ -461,6 +467,7 @@
       fystackSection(fy) +
       '<section class="sheet"><h2>Rules</h2>' + kv([['Approval', 'Every batch needs your approver wallet, which cannot be your own'], ['Threshold', 'Payouts above ' + amt(cfg.thresholdUSDC) + ' USDC are pointed out on review'], ['Treasury pays with', esc(cfg.sourceAsset)]]) + '</section></div>');
     wireFystack();
+    $('#profile').addEventListener('input', () => { $('#profile button').textContent = 'Save'; });
     $('#profile').addEventListener('submit', async (e) => {
       e.preventDefault();
       const err = $('#p-err'), btn = $('#profile button');

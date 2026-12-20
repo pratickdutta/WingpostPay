@@ -26,7 +26,7 @@
     try { r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); }
     catch (e) { throw new Error('Cannot reach the WingpostPay server. Check your connection and try again.'); }
     const data = await r.json().catch(() => null);
-    if (r.status === 401 && path !== '/api/login') { location.replace('signin.html?expired=1'); return new Promise(() => {}); }
+    if (r.status === 401 && !path.startsWith('/api/auth/')) { location.replace('signin.html?expired=1'); return new Promise(() => {}); }
     if (!r.ok || data === null) throw new Error((data && data.error) || 'The request failed (' + r.status + ').');
     return data;
   };
