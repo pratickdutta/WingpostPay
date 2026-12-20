@@ -83,9 +83,9 @@
       mid = '<nav class="route" aria-label="Batch route, five desks"><ol>' + DESKS.map((d, i) => li(d, i)).join('') + '</ol></nav>' +
         '<div class="route-m"><button type="button" aria-expanded="false" aria-controls="route-list">' + where + '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg></button><ol id="route-list" hidden>' + DESKS.map((d, i) => li(d, i, true)).join('') + '</ol></div>';
     }
-    const who = app ? '<div class="who"><span><strong id="who-name"></strong></span><span><span id="who-role"></span> · <button type="button" class="signout">Sign out</button></span></div>'
-      : page === 'signin' ? '' : '<a class="link" href="dashboard.html">Open the desk</a>';
-    h.innerHTML = '<a class="brand" href="index.html" aria-label="WingpostPay, home">Wingpost<b>Pay</b></a>' + mid + who +
+    const who = app ? '<div class="who"><span><strong id="who-name"></strong></span><span><span id="who-role"></span> · <button type="button" class="signout">Disconnect</button></span></div>'
+      : page === 'signin' ? '' : '<a class="link" href="dashboard.html">Open the desk</a><a class="btn btn--sm top-connect" href="signin.html">Connect wallet</a>';
+    h.innerHTML = '<a class="brand" href="index.html" aria-label="WingpostPay, home"><img class="brand__mark" src="wingpost-mark.svg" alt="">Wingpost<b>Pay</b></a>' + mid + who +
       '<button type="button" class="menu-btn" aria-haspopup="dialog" id="toc-open" aria-label="Contents"><span>Contents</span><svg width="18" height="12" viewBox="0 0 18 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M0 1h18M0 6h18M0 11h18"/></svg></button>';
     document.body.insertBefore(h, $('main'));
     addEventListener('scroll', () => h.classList.toggle('is-stuck', scrollY > 4), { passive: true });
@@ -102,7 +102,7 @@
       if (p[3] !== last) { last = p[3]; g = '<li class="grp" role="presentation">' + p[3] + '</li>'; }
       return g + '<li><a href="' + p[0] + '.html" data-p="p. ' + (i + 1) + '"' + (p[0] === page ? ' aria-current="page"' : '') + '><span class="t">' + p[1] + '</span>' + (p[2] ? '<em>' + p[2] + '</em>' : '') + '<i class="lead-dots" aria-hidden="true"></i></a></li>';
     }).join('');
-    d.innerHTML = '<div class="toc__in"><div class="toc__bar"><span class="brand" style="margin:0">Wingpost<b>Pay</b></span><button type="button" class="menu-btn" id="toc-close"><span>Close</span><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M1 1l12 12M13 1L1 13"/></svg></button></div><h2 id="toc-h">Contents</h2><nav aria-label="All pages"><ol>' + li + '</ol></nav>' + (app ? '<p style="margin-top:1.5rem"><button type="button" class="btn btn--ghost signout-btn">Sign out</button></p>' : '') + '</div>';
+    d.innerHTML = '<div class="toc__in"><div class="toc__bar"><span class="brand" style="margin:0"><img class="brand__mark" src="wingpost-mark.svg" alt="">Wingpost<b>Pay</b></span><button type="button" class="menu-btn" id="toc-close"><span>Close</span><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M1 1l12 12M13 1L1 13"/></svg></button></div><h2 id="toc-h">Contents</h2><nav aria-label="All pages"><ol>' + li + '</ol></nav>' + (app ? '<p style="margin-top:1.5rem"><button type="button" class="btn btn--ghost signout-btn">Disconnect wallet</button></p>' : '') + '</div>';
     document.body.appendChild(d);
     const open = $('#toc-open');
     open.addEventListener('click', () => d.showModal());
