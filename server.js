@@ -64,15 +64,28 @@ const cost = (p) => (p.usdc || 0) + (p.fee || 0);
 async function quoteOne(p) {
   const q = await gaian.quote({ qrString: p.qr, amount: p.amount, chainId: 148, settlementCurrency: 'USDC', country: p.country, ...(p.network && { network: p.network }), userId: process.env.GAIAN_USER_ID, fromAddress: stellar.address() });
   const usdc = Number(q.settlementAmount);
-  const mid = await stellar.midRate(p.currency);
+  const mid = await midRate(p.currency);
   const eff = p.amount / usdc;
   // settlementAmount is the total the treasury pays; the fee is shown, not added.
   return { quoteId: q.quoteId, usdc, fee: Number(q.protocolFeeUsd || 0) + Number(q.tenantFeeUsd || 0), expiresAt: q.expiresAt, mid, eff, gap: mid ? ((mid - eff) / mid) * 100 : null };
 }
 
+// One oracle read per currency per minute, however long the list is.
+const rates = new Map();
+function midRate(currency) {
+  const hit = rates.get(currency);
+  if (hit && Date.now() - hit.at < 60000) return hit.value;
+  const value = stellar.midRate(currency);
+  rates.set(currency, { at: Date.now(), value });
+  return value;
+}
+
 async function quoteBatch(b) {
-  for (const p of b.payouts) {
-    try { Object.assign(p, await quoteOne(p), { error: null }); } catch (e) { Object.assign(p, { quoteId: null, usdc: null, fee: null, error: e.message }); }
+  const list = b.payouts.filter((p) => p.payable !== false);
+  for (let i = 0; i < list.length; i += 5) {
+    await Promise.all(list.slice(i, i + 5).map(async (p) => {
+      try { Object.assign(p, await quoteOne(p), { error: null }); } catch (e) { Object.assign(p, { quoteId: null, usdc: null, fee: null, error: e.message }); }
+    }));
   }
   b.totalUSDC = +b.payouts.reduce((s, p) => s + (p.usdc || 0), 0).toFixed(7);
 }
