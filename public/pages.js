@@ -416,7 +416,7 @@
     const list = await api('/api/batches');
     if (!list.length) return show(noBatch());
     show('<section class="sheet"><h2>Batches</h2><div class="tablewrap"><table class="ledger"><caption class="vh">Batch history</caption><thead><tr><th scope="col">Batch</th><th scope="col">Uploaded</th><th scope="col" class="n">Recipients</th><th scope="col" class="n">USDC</th><th scope="col">Approved by</th><th scope="col">Status</th></tr></thead><tbody>' +
-      list.map((b) => '<tr class="tall"><th scope="row" class="nm" data-k="name"><a class="link wrapany" href="' + url(next(b)[0], b.id) + '">' + esc(b.id) + '</a></th><td data-label="Uploaded">' + time(b.createdAt) + ', ' + esc(b.uploader) + '</td><td class="n" data-label="Recipients">' + b.recipients + '</td><td class="n" data-k="amt">' + (b.totalUSDC ? usdc(b.totalUSDC) : '–') + '</td><td data-label="Approved by">' + (b.approvedBy ? esc(b.approvedBy) : '–') + '</td><td data-k="mark">' + batchMark(b.status) + '</td></tr>').join('') +
+      list.map((b) => '<tr class="tall"><th scope="row" class="nm" data-k="name"><a class="link wrapany" href="' + url(next(b)[0], b.id) + '">' + esc(b.id) + '</a></th><td data-label="Uploaded">' + time(b.createdAt) + ', ' + esc(b.uploaderName) + '</td><td class="n" data-label="Recipients">' + b.recipients + '</td><td class="n" data-k="amt">' + (b.totalUSDC ? usdc(b.totalUSDC) : '–') + '</td><td data-label="Approved by">' + (b.approvedBy ? esc(b.approvedByName) : '–') + '</td><td data-k="mark">' + batchMark(b.status) + '</td></tr>').join('') +
       '</tbody></table></div></section>');
   };
 
@@ -424,17 +424,28 @@
   H.settings = async () => {
     const [cfg, t, kyc] = await Promise.all([api('/api/config'), treasurySafe(), kycBlock()]);
     const kv = (rows) => '<dl class="kv">' + rows.map((x) => '<dt>' + x[0] + '</dt><dd>' + x[1] + '</dd>').join('') + '</dl>';
-    show('<div class="setgrid"><section class="sheet"><h2>Signed in</h2>' + kv([['Name', esc(me.name)], ['Role', operator() ? 'Payout operator: uploads, quotes and runs' : 'Approver: approves or rejects']]) + '</section>' +
+    show('<div class="setgrid"><section class="sheet"><h2>Your account</h2>' + kv([['Wallet', '<code>' + esc(me.address) + '</code>'], ['Member since', time(me.created)]]) +
+      '<form id="profile" style="margin-top:1.5rem" novalidate><label class="field"><span class="lab">Display name</span><span class="frame"><input id="p-name" maxlength="80" value="' + esc(me.name) + '"></span></label>' +
+      '<label class="field"><span class="lab">Approver wallet address</span><span class="frame"><input id="p-approver" maxlength="56" spellcheck="false" autocapitalize="characters" value="' + esc(me.approver) + '"></span></label>' +
+      '<p class="hint">A second wallet that must approve your batches. It sees your batches once it signs in.</p><p class="err" id="p-err" role="alert"></p><p style="margin-top:1rem"><button class="btn" type="submit">Save</button></p></form></section>' +
       '<section class="sheet"><h2>KYC by country</h2>' + kyc + '</section>' +
       '<section class="sheet"><h2>Treasury</h2>' + (t.error ? '<p class="rowerr">Treasury unavailable. ' + esc(t.error) + '</p>' : kv([['Address', '<code>' + esc(t.address) + '</code>'], ['Balance', usdc(t.balanceUSDC)], ['Network', esc(t.network)], ['Signing', 'Stellar testnet key held by the server. Fystack signing is not integrated.']])) + '</section>' +
-      '<section class="sheet"><h2>Rules</h2>' + kv([['Approval', 'Every batch needs the approver, who did not upload it'], ['Threshold', 'Payouts above ' + amt(cfg.thresholdUSDC) + ' USDC are pointed out on review'], ['Treasury pays with', esc(cfg.sourceAsset)]]) + '</section></div>');
+      '<section class="sheet"><h2>Rules</h2>' + kv([['Approval', 'Every batch needs your approver wallet, which cannot be your own'], ['Threshold', 'Payouts above ' + amt(cfg.thresholdUSDC) + ' USDC are pointed out on review'], ['Treasury pays with', esc(cfg.sourceAsset)]]) + '</section></div>');
+    $('#profile').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const err = $('#p-err'), btn = $('#profile button');
+      err.classList.remove('on'); btn.disabled = true;
+      try { Object.assign(me, await api('/api/me', { name: $('#p-name').value, approver: $('#p-approver').value.trim() })); say('Saved'); btn.textContent = 'Saved'; }
+      catch (x) { err.textContent = x.message; err.classList.add('on'); }
+      btn.disabled = false;
+    });
   };
 
   /* ---------------- help (public) ---------------- */
   H.help = () => {
     fetch('sample-payouts.csv').then((r) => (r.ok ? r.text() : Promise.reject())).then((t) => { $('#csvex').textContent = t; }, () => { $('#csvex').textContent = 'The sample file could not be loaded.'; });
-    const D = { Queued: 'Waiting its turn. No money has moved.', Processing: 'The order exists and the transfer is being signed and verified. It is not sent a second time.', Settled: 'Gaian verified the Stellar transaction and reports the local payout complete (simulated in the sandbox).', Pending: 'Accepted, but not final yet.', Failed: 'The payout did not complete, and the reason is shown.', 'Needs review': 'A person has to check before anything is paid again: the price moved, or money may already have left.' };
-    $('#stdefs').innerHTML = Object.keys(D).map((s) => '<div><dt>' + mark(s) + '</dt><dd>' + D[s] + '</dd></div>').join('');
+    const D = { Queued: 'Waiting its turn. No money has moved.', Processing: 'The order exists and the transfer is being signed and verified. It is not sent a second time.', Settled: 'Gaian verified the Stellar transaction and reports the local payout complete (simulated in the sandbox).', Pending: 'Accepted, but not final yet.', Failed: 'The payout did not complete, and the reason is shown.', 'Needs review': 'A person has to check before anything is paid again: the price moved, or money may already have left.', 'QR only': 'The QR code is stored, but this country or QR has no payout rail. Nothing is sent.' };
+    $('#stdefs').innerHTML = Object.keys(D).map((s) => '<div><dt>' + mark(s, { icon: s === 'QR only' ? 'Queued' : s }) + '</dt><dd>' + D[s] + '</dd></div>').join('');
     const links = $$('.helpnav a');
     const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) links.forEach((l) => l.setAttribute('aria-current', String(l.getAttribute('href') === '#' + e.target.id))); }), { rootMargin: '-20% 0px -70% 0px' });
     $$('.help section').forEach((s) => io.observe(s));
