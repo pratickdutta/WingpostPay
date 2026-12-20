@@ -228,29 +228,38 @@ async function api(req, res, path, body) {
     return view(b, me.address);
   }
 
-  const m = /^\/api\/batches\/([\w-]+)(?:\/(quote|outcome|approve|reject|run|report\.csv))?$/.exec(path);
+  const m = /^\/api\/batches\/([\w-]+)(?:\/(quote|outcome|approve|reject|run|report\.csv|qr\/[\w-]+\.svg))?$/.exec(path);
   need(m, 404, 'Not found.');
   const b = load(m[1]), action = m[2];
-  need(b, 404, 'Batch not found.');
-  if (!action) return b;
+  // Someone else's batch looks exactly like a missing one.
+  need(b && roleOf(b, me.address), 404, 'Batch not found.');
+  if (!action) return view(b, me.address);
   if (action === 'report.csv') {
     res.setHeader('Content-Disposition', `attachment; filename="${b.id}.csv"`);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     return report(b);
   }
-  need(req.method === 'POST', 405, 'Use POST.');
+  if (action.startsWith('qr/')) {
+    const p = b.payouts.find((p) => `qr/${p.id}.svg` === action);
+    need(p, 404, 'Payout not found.');
+    res.setHeader('Content-Type', 'image/svg+xml');
+    return QRCode.toString(p.qr, { type: 'svg', margin: 4, errorCorrectionLevel: 'M' });
+  }
+  need(post, 405, 'Use POST.');
+  const operator = () => need(b.owner === me.address, 403, 'Only the wallet that uploaded this batch can do this.');
+  const unchanged = () => { const now = load(b.id); return now.status === 'Draft' && JSON.stringify(now.payouts) === JSON.stringify(b.payouts); };
   if (action === 'quote') {
-    operator(); need(b.status === 'Draft', 409, 'Only a draft batch can be quoted.'); limit('quote:' + me.name, 10, 60000);
+    operator(); need(b.status === 'Draft', 409, 'Only a draft batch can be quoted.'); limit('quote:' + me.address, 10, 60000);
     await quoteBatch(b);
     // Reload: the batch may have been approved while quotes were in flight.
     need(load(b.id).status === 'Draft', 409, 'The batch changed while quoting.');
   } else if (action === 'outcome') {
     operator(); need(b.status === 'Draft', 409, 'Outcomes are fixed once the batch is approved.');
     const p = b.payouts.find((p) => p.id === body.payoutId);
-    need(p && OUTCOMES.includes(body.outcome), 400, 'Unknown payout or outcome.');
+    need(p && p.payable !== false && OUTCOMES.includes(body.outcome), 400, 'Unknown payout or outcome.');
     p.outcome = body.outcome;
   } else if (action === 'approve' || action === 'reject') {
-    need(me.role === 'approver' && me.name !== b.uploader, 403, 'A second person, the approver, has to decide on this batch.');
+    need(b.owner !== me.address && approverOf(b) === me.address, 403, 'A second wallet, the named approver, has to decide on this batch.');
     need(b.status === 'Draft', 409, 'This batch was already decided.');
     if (action === 'approve') {
       need(b.payouts.length && !b.flags.length, 409, 'Fix the flagged rows and upload again before approving.');
