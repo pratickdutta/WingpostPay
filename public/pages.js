@@ -304,27 +304,28 @@
     if (!b) return show(noBatch());
     function draw(fresh) {
       const draft = b.status === 'Draft';
-      const second = me.role === 'approver' && me.name !== b.uploader;
-      const quoted = b.payouts.length && b.payouts.every((p) => p.quoteId);
-      const why = !draft ? (b.approvedBy ? 'Approved by ' + b.approvedBy + ', ' + time(b.approvedAt) + '.' : 'This batch was rejected.')
-        : !second ? (me.name === b.uploader ? 'The uploader cannot approve their own batch. The approver has to sign in and decide.' : 'Only the approver can decide on a batch.')
-        : !b.payouts.length ? 'This batch has no payable row.' : b.flags.length ? 'Duplicate rows are flagged. The operator has to fix them and upload again.'
-        : !quoted ? 'Every payout needs a quote first. Ask the operator to get quotes.' : 'You are a second person and can approve.';
+      const second = b.role === 'approver';
+      const list = due(b);
+      const quoted = list.length && list.every((p) => p.quoteId);
+      const why = !draft ? (b.approvedBy ? 'Approved by ' + b.approverName + ', ' + time(b.approvedAt) + '.' : 'This batch was rejected.')
+        : !second ? (b.approver ? 'You uploaded this batch, so you cannot approve it. Sign in with the approver wallet, ' + b.approverName + '.' : 'No approver is set. Name an approver wallet in Settings.')
+        : !list.length ? 'This batch has no payable row.' : b.flags.length ? 'Duplicate rows are flagged. The uploader has to fix them and upload again.'
+        : !quoted ? 'Every payout needs a quote first. Ask the uploader to get quotes.' : 'You are a second wallet and can approve.';
       const can = draft && second && quoted && !b.flags.length;
-      const facts = [['Batch', esc(b.id)], ['Uploaded by', esc(b.uploader) + ', ' + time(b.createdAt)], ['Recipients', b.payouts.length],
+      const facts = [['Batch', esc(b.id)], ['Uploaded by', esc(b.uploaderName) + ' (' + esc(PA.short(b.uploader)) + '), ' + time(b.createdAt)], ['Recipients to pay', list.length],
         ['Treasury cost', quoted ? usdc(b.totalUSDC) : 'Not quoted yet'], ['Treasury now', t.error ? esc(t.error) : usdc(t.balanceUSDC)]];
       show('<div class="approve"><section class="sheet"><h2>Batch summary</h2><dl class="kv">' + facts.map((x) => '<dt>' + x[0] + '</dt><dd>' + x[1] + '</dd>').join('') + '</dl><hr class="rule"><ul>' +
-        b.payouts.map((p) => '<li class="envl" style="padding:.4rem 0;border-bottom:1px solid var(--hair)"><span class="wrapany">' + nm(p.name, p.country) + (simRow(p) ? ' <span class="sim">' + SIM + '</span>' : '') + '</span><span class="fig" style="white-space:nowrap">' + amt(p.amount) + ' <span class="cur">' + esc(p.currency) + '</span></span></li>').join('') +
+        b.payouts.map((p) => '<li class="envl" style="padding:.4rem 0;border-bottom:1px solid var(--hair)"><span class="wrapany">' + nm(p.name) + (p.payable === false ? ' <span class="muted">QR only</span>' : '') + (simRow(p) ? ' <span class="sim">' + SIM + '</span>' : '') + '</span><span class="fig" style="white-space:nowrap">' + amt(p.amount) + ' <span class="cur">' + esc(p.currency) + '</span></span></li>').join('') +
         '</ul><p><a class="link" href="' + url('review', b.id) + '">See quotes and checks</a></p></section>' +
         '<section class="sheet chev-top" style="padding-top:2.5rem"><h2>Countersignature</h2>' + batchMark(b.status) + '<p class="reason" id="why">' + esc(why) + '</p>' +
         '<div class="sign' + (b.approvedBy && !fresh ? ' drawn-now' : '') + '" id="sign">' + PA.signature + (b.approvedBy ? '<span class="cachet cachet--green' + (fresh ? ' stamp-in' : '') + '">Approved</span>' : '') + '</div>' +
-        '<p class="sign-cap"><span class="wrapany">' + (b.approvedBy ? esc(b.approvedBy) + ', approver' : 'Signature line') + '</span><span>' + (b.approvedBy ? time(b.approvedAt) : '') + '</span></p>' +
+        '<p class="sign-cap"><span class="wrapany">' + (b.approvedBy ? esc(b.approverName) + ', approver' : 'Signature line') + '</span><span>' + (b.approvedBy ? time(b.approvedAt) : '') + '</span></p>' +
         '<div class="row" style="margin-top:1.5rem">' + (draft && second ? '<button type="button" class="btn" id="approve" aria-describedby="why"' + (can ? '' : ' disabled') + '>Approve</button><button type="button" class="btn btn--red" id="reject">Reject</button>' : '') +
-        (b.approvedBy ? '<a class="btn btn--ghost" href="' + url(b.status === 'Done' ? 'report' : 'run', b.id) + '">' + (b.status === 'Done' ? 'Open report' : operator() ? 'Continue to run' : 'Watch the run') + '</a>' : '') + '</div></section></div>' +
-        '<dialog class="dlg" id="rej-dlg" aria-labelledby="rj-h"><form method="dialog"><h2 id="rj-h" class="h3">Reject this batch?</h2><p class="muted" style="margin:.5rem 0 1rem">It cannot be approved afterwards. The operator has to upload the CSV again.</p><div class="row" style="justify-content:flex-end"><button class="btn btn--ghost" value="cancel">Cancel</button><button class="btn btn--red" value="ok">Reject batch</button></div></form></dialog>');
+        (b.approvedBy ? '<a class="btn btn--ghost" href="' + url(b.status === 'Done' ? 'report' : 'run', b.id) + '">' + (b.status === 'Done' ? 'Open report' : b.role === 'operator' ? 'Continue to run' : 'Watch the run') + '</a>' : '') + '</div></section></div>' +
+        '<dialog class="dlg" id="rej-dlg" aria-labelledby="rj-h"><form method="dialog"><h2 id="rj-h" class="h3">Reject this batch?</h2><p class="muted" style="margin:.5rem 0 1rem">It cannot be approved afterwards. The uploader has to create it again.</p><div class="row" style="justify-content:flex-end"><button class="btn btn--ghost" value="cancel">Cancel</button><button class="btn btn--red" value="ok">Reject batch</button></div></form></dialog>');
       if (fresh) requestAnimationFrame(() => requestAnimationFrame(() => $('#sign').classList.add('drawn')));
       const a = $('#approve'), r = $('#reject'), dlg = $('#rej-dlg');
-      if (a) a.addEventListener('click', () => act(a, 'Signing…', async () => { b = await api('/api/batches/' + b.id + '/approve', {}); draw(true); say('Batch approved'); }));
+      if (a) a.addEventListener('click', () => act(a, 'Signing…', async () => { b = await api('/api/batches/' + b.id + '/approve', { digest: b.digest }); draw(true); say('Batch approved'); }));
       if (r) r.addEventListener('click', () => { dlg.returnValue = ''; dlg.showModal(); });
       dlg.addEventListener('close', () => { if (dlg.returnValue === 'ok') act(r, 'Rejecting…', async () => { b = await api('/api/batches/' + b.id + '/reject', {}); draw(); say('Batch rejected'); }); });
     }
