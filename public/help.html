@@ -24,20 +24,20 @@
     <nav class="helpnav" aria-label="On this page"><a href="#csv">CSV format</a><a href="#statuses">Statuses</a><a href="#sandbox">Sandbox simulation</a><a href="#qr">QR checks</a></nav>
     <div class="help">
       <section id="csv" aria-labelledby="h-csv"><h2 id="h-csv">CSV format</h2>
-        <div class="prose"><p>One row per person, with a header row. All five columns are required, and one batch holds at most five rows. A row with a missing field or an unknown country is rejected, and the reason is shown.</p></div>
+        <div class="prose"><p>One row per person, with a header row. All five columns are required. A batch holds up to 1000 rows unless the server is set otherwise. A row with a missing field or an unknown country is rejected, and the reason is shown.</p></div>
         <dl class="defs" style="margin-top:1rem">
           <div><dt><b>name</b></dt><dd>The recipient, up to 80 characters.</dd></div>
-          <div><dt><b>country</b></dt><dd>VN for Vietnam (VietQR) or BR for Brazil (PIX).</dd></div>
+          <div><dt><b>country</b></dt><dd>Any two-letter ISO country code. Money can be sent to VN, BR, TH, PH, ID, AR, PE and CO; other countries are stored as QR only.</dd></div>
           <div><dt><b>qr</b></dt><dd>The full QR payload string. It must be unique in the batch.</dd></div>
           <div><dt><b>amount</b></dt><dd>The amount in local currency, as a whole number or with decimals.</dd></div>
-          <div><dt><b>currency</b></dt><dd>VND for Vietnam, BRL for Brazil.</dd></div>
+          <div><dt><b>currency</b></dt><dd>The country's own currency, for example VND, BRL or THB.</dd></div>
         </dl>
         <pre class="csv" id="csvex" tabindex="0" aria-label="Sample CSV">Loading the sample file…</pre>
         <p style="margin-top:1rem"><a class="btn btn--ghost btn--sm" href="sample-payouts.csv" download>Download the sample CSV</a></p>
       </section>
       <section id="statuses" aria-labelledby="h-st"><h2 id="h-st">What each status means</h2><dl class="defs" id="stdefs"></dl></section>
       <section id="sandbox" aria-labelledby="h-sb"><h2 id="h-sb">What "sandbox simulation" means</h2>
-        <div class="prose"><p>The Stellar transfer is a real testnet transaction with a real hash, signed with the treasury's testnet key (Fystack signing is not integrated). The local payout, VietQR or PIX, is simulated by the payment partner's sandbox, which can be told to succeed, stay pending, fail, or take the money and then fail. Any row where one of those was chosen, and every fiat leg, is labelled <span class="sim">sandbox simulation</span>.</p></div></section>
+        <div class="prose"><p>The Stellar transfer is a real testnet transaction with a real hash, signed with the treasury's testnet key (Fystack signing is not integrated). The local payout is simulated by the payment partner's sandbox, which can be told to succeed, stay pending, fail, or take the money and then fail. Any row where one of those was chosen, and every fiat leg, is labelled <span class="sim">sandbox simulation</span>.</p></div></section>
       <section id="qr" aria-labelledby="h-qr"><h2 id="h-qr">QR checks</h2>
         <div class="prose"><p>Before any quote, the server checks each QR string for its shape and checksum. A QR string or name used twice in a batch is flagged as a duplicate, because two people sharing one QR is almost always a copy mistake. Correct the CSV and upload it again.</p></div></section>
     </div>
