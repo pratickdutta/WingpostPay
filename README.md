@@ -196,22 +196,25 @@ The tests run offline against stubs for Horizon, Soroban and Gaian (`e2e/stubs.j
 - A price that moves more than 2% after approval stops that payout for review.
 - Keys stay on the server. Sessions are HttpOnly, SameSite=Strict cookies, revoked on logout; requests are rate limited.
 
-## Layout
+## Known limitations
 
-```
-server.js        HTTP server, API, payout state machine, SQLite
-lib/gaian.js     HMAC-signed Gaian sandbox client
-lib/stellar.js   treasury, transaction check and signing, Reflector reads
-lib/csv.js       CSV parsing and EMVCo QR checksum
-lib/registry.js  client for the Soroban contract
-contract/        Soroban contract and its tests (cargo test --lib)
-public/          frontend (no framework, no build step)
-test.js          npm test
-```
+- Testnet only. The fiat leg is simulated by the Gaian sandbox.
+- One shared treasury and one Gaian KYC user for everyone. Anyone with two wallets can spend testnet funds up to `DAILY_USDC_CAP`. Do not point this at real money. Set `APPROVER_WALLETS` to stop one person approving with a second wallet of their own.
+- One batch runs at a time for the whole server; a very large run makes others wait.
+- Only VN and BR have published sandbox QR samples; the other six markets are untested.
+- QR codes are generated for VietQR, PIX and PromptPay. For PH, AR, PE, ID and CO, paste the recipient's own QR.
+- Sign-in checks the account's own key; multisig accounts with the master key disabled are not supported.
+- Rate limits are in memory and reset on restart.
 
-## Limits
+## Troubleshooting
 
-Testnet only. Five recipients per batch. Two fixed accounts, no registration. One server instance: rate limits are in memory and the database is a local SQLite file.
+| Problem | Fix |
+|---|---|
+| "No supported wallet" | Install a wallet, unlock it, reload |
+| "The signature was not accepted" | Connect again within 5 minutes; behind a proxy, check `APP_DOMAIN` matches the address bar |
+| "Treasury is not configured" | Run `npm run setup` |
+| Quotes fail with `USER_NOT_ELIGIBLE` | Finish KYC for that country in Gaian |
+| Cannot approve | Sign in with the wallet saved as approver in the uploader's Settings |
 
 ## License
 
