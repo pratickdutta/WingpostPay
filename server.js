@@ -19,10 +19,13 @@ const PROD = process.env.NODE_ENV === 'production';
 const THRESHOLD = Number(process.env.APPROVAL_THRESHOLD_USDC || 500);
 const MAX_DRIFT = 0.02;
 const MAX_XLM = Number(process.env.MAX_XLM_PER_PAYOUT || 2000);
-// Two fixed roles; no user accounts (PRD non-goal).
-const USERS = ['OPERATOR', 'APPROVER']
-  .map((r) => ({ role: r.toLowerCase(), name: process.env[r + '_NAME'], password: process.env[r + '_PASSWORD'] }))
-  .filter((u) => u.name && u.password?.length >= 8);
+// Caps what all wallets together can approve from the shared testnet treasury in 24 hours.
+const DAILY_CAP = Number(process.env.DAILY_USDC_CAP || 5000);
+const TRUST_PROXY = process.env.TRUST_PROXY === '1';
+const APP_DOMAIN = process.env.APP_DOMAIN || '';
+// Optional allow-list. Without it, one person holding two wallets can upload and approve.
+const APPROVERS = (process.env.APPROVER_WALLETS || '').split(',').map((a) => a.trim()).filter(Boolean);
+const allowedApprover = (a) => !APPROVERS.length || APPROVERS.includes(a);
 
 // shortcut: whole batch stored as one JSON column, split into tables if batches grow or need querying.
 const db = new DatabaseSync(process.env.DB_FILE || 'wingpostpay.db');
@@ -262,26 +265,36 @@ async function api(req, res, path, body) {
     need(b.owner !== me.address && approverOf(b) === me.address, 403, 'A second wallet, the named approver, has to decide on this batch.');
     need(b.status === 'Draft', 409, 'This batch was already decided.');
     if (action === 'approve') {
-      need(b.payouts.length && !b.flags.length, 409, 'Fix the flagged rows and upload again before approving.');
-      need(b.payouts.every((p) => p.quoteId), 409, 'Every payout needs a quote first.');
+      need(allowedApprover(me.address), 403, 'This server only accepts listed approver wallets.');
+      // The approval must name the exact rows and amounts that were on screen.
+      need(body.digest === registry.rowsHash(b.payouts).toString('hex'), 409, 'The batch changed. Reload and check it again.');
+      const due = b.payouts.filter((p) => p.payable !== false);
+      need(due.length && !b.flags.length, 409, due.length ? 'Fix the flagged rows and upload again before approving.' : 'This batch has no payable row.');
+      need(due.every((p) => p.quoteId), 409, 'Every payout needs a quote first.');
       const t = await stellar.treasury();
       need(process.env.SOURCE_ASSET === 'XLM' || b.totalUSDC <= t.balanceUSDC, 409, `Batch total ${b.totalUSDC} USDC is higher than the treasury balance ${t.balanceUSDC}.`);
-      need(load(b.id).status === 'Draft' && JSON.stringify(load(b.id).payouts) === JSON.stringify(b.payouts), 409, 'The batch changed. Reload and check it again.');
+      const capped = () => {
+        const spent = db.prepare("SELECT COALESCE(SUM(json_extract(doc,'$.totalUSDC')),0) s FROM batch WHERE json_extract(doc,'$.approvedAt') > ?").get(new Date(Date.now() - 86400e3).toISOString()).s;
+        need(spent + b.totalUSDC <= DAILY_CAP, 409, `The shared testnet treasury is capped at ${DAILY_CAP} USDC in 24 hours. Try a smaller batch or wait.`);
+      };
+      need(unchanged(), 409, 'The batch changed. Reload and check it again.');
+      capped(); // before anything is written on-chain
       if (registry.enabled()) {
         b.approvalTx = await registry.approveBatch(b);
-        need(load(b.id).status === 'Draft' && JSON.stringify(load(b.id).payouts) === JSON.stringify(b.payouts), 409, 'The batch changed. Reload and check it again.');
+        need(unchanged(), 409, 'The batch changed. Reload and check it again.');
       }
-      Object.assign(b, { status: 'Approved', approvedBy: me.name, approvedAt: new Date().toISOString() });
+      capped(); // again after the last await, so two approvals cannot both slip under it
+      Object.assign(b, { status: 'Approved', approvedBy: me.address, approvedAt: new Date().toISOString() });
     } else b.status = 'Rejected';
   } else {
     operator(); need(!running, 409, 'Another batch is running.'); need(load(b.id).status === 'Approved', 409, 'The batch has to be approved first.');
     b.status = 'Running'; save(b); running = true;
     run(b).catch((e) => console.error('run failed:', e.message)).finally(() => { running = false; });
     res.statusCode = 202;
-    return b;
+    return view(b, me.address);
   }
   save(b);
-  return b;
+  return view(b, me.address);
 }
 
 /* ---------- HTTP ---------- */
