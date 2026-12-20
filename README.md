@@ -44,7 +44,7 @@ Deployed on testnet: [`CD7ZEJBLDUJNACWM2UI3R777CS6BIXMZDWAODAV2N67LA75HUCCPKDSL`
 | `approve(id, rows_hash)` | approver | Fixed at deploy time, never the operator; approves exactly those rows |
 | `record(id, row, tx)` | operator | Only after approval; each row is recorded once |
 
-Only a hash of the rows goes on-chain, never names or QR codes. Before paying, the server checks that the batch still matches its approved hash. The contract does not hold or move funds: Gaian matches a plain payment by memo. In this version the server holds both signing keys, so the person-level separation comes from the two app logins.
+Only a hash of the rows goes on-chain, never names or QR codes. Before paying, the server checks that the batch still matches its approved hash. The contract does not hold or move funds: Gaian matches a plain payment by memo. The server holds both on-chain signing keys, so the person-level separation comes from the two signed-in wallets.
 
 ## What is real and what is simulated
 
@@ -56,16 +56,39 @@ Only a hash of the rows goes on-chain, never names or QR codes. Before paying, t
 | Reflector FX comparison | Real testnet oracle reads. It lists BRL, not VND, so VND rows show "rate unavailable" |
 | Fystack MPC signing | **Not integrated.** Gaian needs a memo on the payment and Fystack's documented transfer API has no memo field, so a server-held testnet key signs instead |
 
-## Run it
+## Technology and architecture
 
-Needs Node 22.5 or newer (22.x also needs `NODE_OPTIONS=--experimental-sqlite` before 22.13).
+Node.js HTTP server (no framework), SQLite (`node:sqlite`), plain HTML/CSS/JavaScript with no build step, `@stellar/stellar-sdk`, a Soroban contract in Rust.
+
+```
+server.js         HTTP server, API, access control, payout state machine
+lib/auth.js       SEP-10 wallet challenge, users, sessions
+lib/countries.js  countries, currencies, payout rails
+lib/qr.js         EMVCo QR building and checksum
+lib/csv.js        payout row checks
+lib/gaian.js      HMAC-signed Gaian client
+lib/stellar.js    treasury, transaction check and signing, Reflector reads
+lib/registry.js   client for the Soroban contract
+public/           frontend; wallet.js holds the wallet adapters
+contract/         Soroban contract and its tests
+test.js, e2e/     automated tests
+```
+
+## Prerequisites
+
+- Node.js 22.13 or newer.
+- A Gaian **sandbox** API key and secret (for quotes and payouts).
+- A browser with a Stellar wallet, and two wallet accounts (one to upload, one to approve).
+- Optional: Rust and the Stellar CLI, for the on-chain registry.
+
+## Installation and local setup
 
 ```bash
 npm install
-cp .env.example .env        # set the two user names and passwords, and your Gaian sandbox keys
-(cd contract && stellar contract build)   # optional: enables the on-chain registry
-npm run setup               # testnet treasury, USDC trustline, contract deploy, Gaian user
-npm start                   # http://localhost:3000
+cp .env.example .env                        # add the Gaian sandbox keys
+(cd contract && stellar contract build)     # optional: on-chain registry
+npm run setup                               # testnet treasury, USDC trustline, contract deploy, Gaian user
+npm start                                   # http://localhost:3000
 ```
 
 Then fund the treasury with testnet USDC from [faucet.circle.com](https://faucet.circle.com) (Stellar testnet), or set `SOURCE_ASSET=XLM` to pay with friendbot XLM. Finish the KYC link that setup prints.
