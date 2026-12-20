@@ -2,7 +2,15 @@
 
 **One treasury, one approval, local-currency payouts, a receipt for every payment.**
 
-WingpostPay lets a small NGO, DAO or remote team pay people in Vietnam and Brazil from one USDC treasury. Each person receives local currency on their own QR code (VietQR or PIX).
+WingpostPay lets a small NGO, DAO or remote team pay people in different countries from one USDC treasury on Stellar testnet. Each person receives local currency on their own QR code. A second wallet has to approve every batch.
+
+## Features
+
+- **Wallet sign-in and sign-up** (Varial, formerly Freighter, xBull, Rabet, Albedo). A first connection creates the account.
+- **Batch builder:** pick any number of countries, add any number of people, and QR codes are generated from their details. CSV import also works.
+- **Payouts** in the eight markets Gaian lists: VN, BR, TH, PH, ID, AR, PE, CO. Other countries get a reference QR that is stored but not paid.
+- **Second-wallet approval**, recorded on-chain when the contract is deployed.
+- Quotes, receipts, explorer links, CSV report, and a private workspace per wallet.
 
 Built for the Stellar "Payments with Fystack & Gaian" track.
 
@@ -16,9 +24,9 @@ Built for the Stellar "Payments with Fystack & Gaian" track.
 
 ```mermaid
 flowchart LR
-  A[Operator uploads CSV] --> B[Checks: fields, QR checksum, duplicates]
+  A[Wallet builds or uploads a batch] --> B[Checks: fields, QR checksum, duplicates]
   B --> C[Gaian quote per row]
-  C --> D[Second person approves]
+  C --> D[Approver wallet approves]
   D --> E[Gaian order]
   E --> F[Treasury signs Stellar payment]
   F --> G[Gaian verifies the hash]
