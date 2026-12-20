@@ -13,7 +13,8 @@
   PA.n2 = (v) => num(v, 2, 2);
   PA.amt = (v) => num(v, 0, 2);
   PA.time = (v) => { const d = new Date(v); return isNaN(d) ? '–' : d.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); };
-  PA.nm = (name, c) => '<span lang="' + (c === 'BR' ? 'pt-BR' : 'vi') + '" dir="auto">' + PA.esc(name) + '</span>';
+  PA.nm = (name) => '<span dir="auto">' + PA.esc(name) + '</span>';
+  PA.short = (a) => (a ? a.slice(0, 4) + '…' + a.slice(-4) : '');
   PA.say = (msg) => { const l = $('#live'); if (l) { l.textContent = ''; setTimeout(() => { l.textContent = msg; }, 30); } };
   PA.midTrunc = (s, a, b) => (s.length > a + b + 1 ? s.slice(0, a) + '…' + s.slice(-b) : s);
   PA.explorer = (tx) => 'https://stellar.expert/explorer/testnet/tx/' + encodeURIComponent(tx);
@@ -25,7 +26,7 @@
     try { r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); }
     catch (e) { throw new Error('Cannot reach the WingpostPay server. Check your connection and try again.'); }
     const data = await r.json().catch(() => null);
-    if (r.status === 401 && path !== '/api/login') { location.replace('signin.html'); return new Promise(() => {}); }
+    if (r.status === 401 && path !== '/api/login') { location.replace('signin.html?expired=1'); return new Promise(() => {}); }
     if (!r.ok || data === null) throw new Error((data && data.error) || 'The request failed (' + r.status + ').');
     return data;
   };
@@ -64,7 +65,7 @@
     ['activity', 'Activity', 'every batch', 'The register'],
     ['help', 'Help', 'formats and statuses', 'The register'],
     ['settings', 'Settings', 'account, KYC, treasury', 'The register'],
-    ['signin', 'Sign in', '', 'The post office'],
+    ['signin', 'Connect wallet', '', 'The post office'],
   ];
   const DESKS = ['upload', 'review', 'approve', 'run', 'report'];
   const label = (d) => d[0].toUpperCase() + d.slice(1);
@@ -112,7 +113,7 @@
   function buildFooter() {
     const f = document.createElement('footer');
     f.className = 'colophon';
-    f.innerHTML = '<p>WingpostPay pays several people from one USDC treasury on Stellar testnet, each in local currency on their own QR code. The fiat leg is a <span class="sim-note">sandbox simulation</span>.</p><nav aria-label="Footer">' +
+    f.innerHTML = '<p>WingpostPay pays your people from one USDC treasury on Stellar testnet, each in local currency on their own QR code. The fiat leg is a <span class="sim-note">sandbox simulation</span>.</p><nav aria-label="Footer">' +
       [['index', 'Home'], ['product', 'How it works'], ['dashboard', 'Dashboard'], ['activity', 'Activity'], ['help', 'Help'], ['settings', 'Settings']].map((x) => '<a href="' + x[0] + '.html">' + x[1] + '</a>').join('') + '</nav>';
     document.body.appendChild(f);
   }
@@ -166,15 +167,37 @@
   preload();
 
   if (app) {
+    const leave = async () => {
+      await PA.api('/api/logout', {});
+      try { localStorage.removeItem('wp_wallet'); } catch (e) { /* storage blocked */ }
+      location.href = 'signin.html';
+    };
     $$('.signout, .signout-btn').forEach((b) => b.addEventListener('click', async () => {
       b.disabled = true;
-      try { await PA.api('/api/logout', {}); location.href = 'signin.html'; }
+      try { await leave(); }
       catch (e) { b.disabled = false; PA.say(e.message); alert(e.message); }
     }));
     PA.me = PA.api('/api/me').then((me) => {
-      $('#who-name').textContent = me.name; $('#who-name').title = me.name;
-      $('#who-role').textContent = me.role === 'operator' ? 'Payout operator' : 'Approver';
+      const who = me.name || PA.short(me.address);
+      $('#who-name').textContent = who; $('#who-name').title = who + ' ' + me.address;
+      $('#who-role').textContent = PA.short(me.address);
+      watchWallet(me.address, leave);
       return me;
     });
+  }
+
+  // If the extension switches to another account, this session no longer matches the wallet.
+  function watchWallet(address, leave) {
+    let id = '';
+    try { id = localStorage.getItem('wp_wallet') || ''; } catch (e) { return; }
+    if (id !== 'freighter') return;
+    const load = (src) => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+    load('/vendor/freighter-api.js').then(() => load('wallet.js')).then(() => {
+      const check = async () => {
+        const now = await window.PAWallets[0].current().catch(() => '');
+        if (now && now !== address) await leave();
+      };
+      addEventListener('focus', check); check();
+    }).catch(() => { /* the session stays valid without the watcher */ });
   }
 })();
