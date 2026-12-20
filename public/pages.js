@@ -106,49 +106,119 @@
   };
 
   /* ---------------- upload ---------------- */
+  const input = (label, key, attrs) => '<label class="field"><span class="lab">' + label + '</span><span class="frame"><input data-f="' + key + '" autocomplete="off" ' + (attrs || '') + '></span></label>';
+  const FIELDS = {
+    vietqr: input('Bank BIN', 'bank', 'maxlength="6" inputmode="numeric"') + input('Account number', 'account', 'maxlength="19"'),
+    pix: input('PIX key', 'key', 'maxlength="77"') + input('City', 'city', 'maxlength="15"'),
+    promptpay: input('PromptPay phone or ID', 'phone', 'maxlength="17" inputmode="numeric"'),
+    reference: input('Reference', 'reference', 'maxlength="60"') + input('City', 'city', 'maxlength="15"'),
+  };
+  function personCard(c) {
+    const own = !c.build;
+    const el = document.createElement('li');
+    el.className = 'person';
+    el.dataset.country = c.code;
+    el.innerHTML = input('Name', 'name', 'maxlength="80"') + input('Amount, ' + esc(c.currency), 'amount', 'type="number" min="0" step="any" inputmode="decimal"') + (FIELDS[c.build] || '') +
+      input(own ? 'Their ' + esc(c.rail) + ' QR string' : 'Or paste their QR string', 'qr', 'maxlength="512"') +
+      (c.code === 'PE' ? '<label class="field"><span class="lab">Network</span><span class="frame"><select data-f="network"><option>YAPE</option><option>PLIN</option></select></span></label>' : '') +
+      '<button type="button" class="btn btn--ghost btn--sm" data-remove>Remove person</button>';
+    return el;
+  }
+
   H.upload = async () => {
-    if (!operator()) return show(empty('Uploading is for the operator', 'You are signed in as the approver. The person who uploads a batch can never approve it.', '<a class="btn" href="approve.html">Go to approval</a>'));
-    show('<section class="sheet"><div class="drop" id="drop"><h2>Drop your CSV here</h2><p class="muted">Columns: name, country (VN or BR), qr, amount, currency. <a href="help.html#csv">See the format</a>.</p>' +
+    const countries = await api('/api/countries');
+    const byCode = Object.fromEntries(countries.map((c) => [c.code, c]));
+    const about = (c) => (c.rail ? 'Payout over ' + c.rail : 'QR only: no payout rail');
+    show('<section class="sheet"><h2>Add people by country</h2><p class="muted">Pick as many countries as you need. Money can be sent to the eight markets with a payout rail; other countries get a reference QR that is stored but not paid.</p>' +
+      '<div class="rowtools" style="margin-top:1rem"><label class="field" style="flex:1 1 16rem"><span class="lab">Country</span><span class="frame"><select id="country">' +
+      '<optgroup label="Can be paid">' + countries.filter((c) => c.rail).map((c) => '<option value="' + c.code + '">' + esc(c.name) + ' (' + c.currency + ')</option>').join('') + '</optgroup>' +
+      '<optgroup label="QR only">' + countries.filter((c) => !c.rail).map((c) => '<option value="' + c.code + '">' + esc(c.name) + ' (' + c.currency + ')</option>').join('') + '</optgroup></select></span></label>' +
+      '<button type="button" class="btn btn--ghost" id="add-country">Add country</button></div><div id="groups"></div>' +
+      '<p class="err" id="bd-err" role="alert"></p><p style="margin-top:1rem"><button type="button" class="btn" id="build" disabled>Generate QR codes and check</button> <span class="muted" id="count" aria-live="polite"></span></p></section>' +
+      '<section class="sheet"><h2>Or import a CSV</h2><div class="drop" id="drop"><p class="muted">Columns: name, country, qr, amount, currency. <a href="help.html#csv">See the format</a>.</p>' +
       '<div class="rowtools"><button type="button" class="btn btn--ghost" id="pick">Choose a file</button><input type="file" id="file" accept=".csv,text/csv" class="vh" tabindex="-1" aria-label="CSV file"><button type="button" class="btn btn--ghost" id="sample">Load sample file</button></div></div>' +
-      '<div class="field csvbox" style="margin-top:1.25rem"><label for="csv">CSV text</label><div class="frame"><textarea id="csv" maxlength="12000" spellcheck="false" wrap="off" placeholder="name,country,qr,amount,currency"></textarea></div><p class="hint">Edit a row here and check again. Each check saves a new draft batch.</p></div>' +
+      '<div class="field csvbox" style="margin-top:1.25rem"><label for="csv">CSV text</label><div class="frame"><textarea id="csv" maxlength="900000" spellcheck="false" wrap="off" placeholder="name,country,qr,amount,currency"></textarea></div><p class="hint">Edit a row here and check again. Each check saves a new draft batch.</p></div>' +
       '<p class="err" id="up-err" role="alert"></p><p style="margin-top:1rem"><button type="button" class="btn" id="check">Check rows</button></p></section><div id="parsed"></div>');
-    const box = $('#csv'), err = $('#up-err'), file = $('#file'), check = $('#check'), parsed = $('#parsed');
-    const bad = (m) => { err.textContent = m; err.classList.toggle('on', !!m); };
-    async function submit() {
-      if (check.disabled) return;
-      bad('');
-      if (!box.value.trim()) { bad('Choose a file or paste CSV text first.'); box.focus(); return; }
-      check.disabled = true; check.textContent = 'Checking…';
-      try {
-        const b = await api('/api/batches', { csv: box.value });
-        history.replaceState(null, '', url('upload', b.id));
-        linkDesks(b.id); draw(b); say(b.payouts.length + ' rows accepted, ' + b.rejected.length + ' rejected, ' + b.flags.length + ' flagged');
-        parsed.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
-      } catch (e) { parsed.innerHTML = ''; bad(e.message); }
-      check.disabled = false; check.textContent = 'Check rows';
+    const box = $('#csv'), err = $('#up-err'), file = $('#file'), check = $('#check'), parsed = $('#parsed'), groups = $('#groups'), build = $('#build'), berr = $('#bd-err');
+    const bad = (m, el) => { el = el || err; el.textContent = m; el.classList.toggle('on', !!m); };
+    const count = () => {
+      const n = $$('.person', groups).length, k = $$('.group', groups).length;
+      build.disabled = !n;
+      $('#count').textContent = k ? n + (n === 1 ? ' person in ' : ' people in ') + k + (k === 1 ? ' country' : ' countries') : '';
+    };
+    function addPeople(group, n) {
+      const c = byCode[group.dataset.country], list = $('ol', group), frag = document.createDocumentFragment();
+      for (let i = 0; i < n; i++) frag.appendChild(personCard(c));
+      list.appendChild(frag); count();
     }
+    $('#add-country').addEventListener('click', () => {
+      const code = $('#country').value;
+      let g = $('.group[data-country="' + code + '"]', groups);
+      if (!g) {
+        const c = byCode[code];
+        g = document.createElement('fieldset');
+        g.className = 'group'; g.dataset.country = code;
+        g.innerHTML = '<legend>' + esc(c.name) + ' <span class="muted">' + esc(about(c)) + '</span></legend><ol></ol><div class="rowtools"><button type="button" class="btn btn--ghost btn--sm" data-add>Add person</button>' +
+          '<label class="rowtools">Add several <span class="frame"><input type="number" data-n min="1" max="200" value="5" style="width:6rem"></span></label><button type="button" class="btn btn--ghost btn--sm" data-many>Add</button>' +
+          '<button type="button" class="link" data-drop>Remove country</button></div>';
+        groups.appendChild(g);
+        addPeople(g, 1);
+      }
+      $('input', g).focus();
+    });
+    groups.addEventListener('click', (e) => {
+      const t = e.target.closest('button'), g = e.target.closest('.group');
+      if (!t || !g) return;
+      if ('add' in t.dataset) addPeople(g, 1);
+      else if ('many' in t.dataset) addPeople(g, Math.min(200, Math.max(1, Math.floor(+$('[data-n]', g).value) || 1)));
+      else if ('remove' in t.dataset) t.closest('.person').remove();
+      else if ('drop' in t.dataset) g.remove();
+      count();
+    });
+
     function draw(b) {
       const rows = b.payouts.map((p) => {
         const flags = b.flags.filter((f) => f.row === p.row);
-        return '<tr class="tall' + (flags.length ? ' flag' : '') + '"><td class="n" data-label="Row">' + p.row + '</td><th scope="row" class="nm" data-k="name"><span class="ell" title="' + esc(p.name) + '">' + nm(p.name, p.country) + '</span>' + flags.map((f) => '<span class="rowerr">' + esc(f.reason) + '</span>').join('') + '</th><td data-label="Country">' + esc(p.country) + '</td><td class="q" data-label="QR"><code class="ell" title="' + esc(p.qr) + '">' + esc(p.qr) + '</code></td><td class="n" data-k="amt">' + amt(p.amount) + '<span class="cur">' + esc(p.currency) + '</span></td><td data-k="mark">' + (flags.length ? mark('Needs review') : mark('Ready', { icon: 'Settled' })) + '</td></tr>';
+        return '<tr class="tall' + (flags.length ? ' flag' : '') + '"><td class="n" data-label="Row">' + p.row + '</td><th scope="row" class="nm" data-k="name"><span class="ell" title="' + esc(p.name) + '">' + nm(p.name) + '</span>' + flags.map((f) => '<span class="rowerr">' + esc(f.reason) + '</span>').join('') + '</th><td data-label="Country">' + esc(p.country) + '</td><td class="q" data-label="QR"><code class="ell" title="' + esc(p.qr) + '">' + esc(p.qr) + '</code>' + qrLink(b, p) + '</td><td class="n" data-k="amt">' + amt(p.amount) + '<span class="cur">' + esc(p.currency) + '</span></td><td data-k="mark">' + (flags.length ? mark('Needs review') : p.payable ? mark('Ready', { icon: 'Settled' }) : mark('QR only', { icon: 'Queued' })) + '</td></tr>';
       }).concat(b.rejected.map((r) => '<tr class="tall flag"><td class="n" data-label="Row">' + r.row + '</td><th scope="row" class="nm" data-k="name"><span class="ell" title="' + esc(r.name) + '">' + esc(r.name || 'No name') + '</span><span class="rowerr">' + esc(r.reason) + '</span></th><td></td><td></td><td></td><td data-k="mark">' + mark('Rejected', { icon: 'Failed' }) + '</td></tr>')).join('');
       const ok = b.payouts.length && !b.flags.length;
       parsed.innerHTML = '<section class="sheet" style="margin-top:1.5rem"><h2>Parsed rows</h2><p class="muted" style="margin-bottom:1rem">' + b.payouts.length + ' accepted, ' + b.rejected.length + ' rejected, ' + b.flags.length + ' flagged.</p>' +
-        (rows ? '<div class="tablewrap"><table class="ledger"><caption class="vh">Rows read from the CSV</caption><thead><tr><th scope="col" class="n">Row</th><th scope="col">Recipient</th><th scope="col">Country</th><th scope="col">QR string</th><th scope="col" class="n">Amount</th><th scope="col">Status</th></tr></thead><tbody>' + rows + '</tbody></table></div>' : '<p>No data rows under the header.</p>') +
-        '<div class="stickybar"><p class="reason" style="margin:0">' + (ok ? (b.rejected.length ? 'Rejected rows are left out of this batch.' : 'Every row is clear.') : b.flags.length ? 'Correct the flagged rows in the CSV text, then check again.' : 'There is no payable row in this file.') + '</p>' +
+        (rows ? '<div class="tablewrap"><table class="ledger"><caption class="vh">Rows in this batch</caption><thead><tr><th scope="col" class="n">Row</th><th scope="col">Recipient</th><th scope="col">Country</th><th scope="col">QR string</th><th scope="col" class="n">Amount</th><th scope="col">Status</th></tr></thead><tbody>' + rows + '</tbody></table></div>' : '<p>No data rows.</p>') +
+        '<div class="stickybar"><p class="reason" style="margin:0">' + (ok ? (b.rejected.length ? 'Rejected rows are left out of this batch.' : 'Every row is clear.') : b.flags.length ? 'Correct the flagged rows, then check again.' : 'There is no usable row.') + '</p>' +
         '<div class="row">' + (ok ? '<a class="btn" href="' + url('review', b.id) + '">Continue to review</a>' : '') + '</div></div></section>';
     }
+    async function submit(body, btn, errEl) {
+      if (btn.disabled) return;
+      const text = btn.textContent;
+      bad('', errEl);
+      btn.disabled = true; btn.textContent = 'Checking…';
+      try {
+        const b = await api('/api/batches', body);
+        history.replaceState(null, '', url('upload', b.id));
+        linkDesks(b.id); draw(b); say(b.payouts.length + ' rows accepted, ' + b.rejected.length + ' rejected, ' + b.flags.length + ' flagged');
+        parsed.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
+      } catch (e) { parsed.innerHTML = ''; bad(e.message, errEl); }
+      btn.disabled = false; btn.textContent = text;
+    }
+    build.addEventListener('click', () => {
+      const people = $$('.person', groups).map((el) => Object.assign({ country: el.dataset.country }, Object.fromEntries($$('[data-f]', el).map((i) => [i.dataset.f, i.value.trim()]))));
+      submit({ people }, build, berr);
+    });
+    const sendCsv = () => {
+      if (!box.value.trim()) { bad('Choose a file or paste CSV text first.'); box.focus(); return; }
+      submit({ csv: box.value }, check);
+    };
     async function readFile(f) {
       if (!f) return;
-      if (f.size > 12000) { bad('That file is over 12 KB. A batch holds at most five rows.'); return; }
+      if (f.size > 900000) { bad('That file is over 900 KB. Split it into more batches.'); return; }
       try { box.value = await f.text(); } catch (e) { bad('That file could not be read.'); return; }
-      submit();
+      sendCsv();
     }
-    check.addEventListener('click', submit);
+    check.addEventListener('click', sendCsv);
     $('#pick').addEventListener('click', () => file.click());
     file.addEventListener('change', () => { readFile(file.files[0]); file.value = ''; });
     $('#sample').addEventListener('click', async () => {
-      try { const r = await fetch('sample-payouts.csv'); if (!r.ok) throw new Error(); box.value = await r.text(); submit(); }
+      try { const r = await fetch('sample-payouts.csv'); if (!r.ok) throw new Error(); box.value = await r.text(); sendCsv(); }
       catch (e) { bad('The sample file could not be loaded.'); }
     });
     const drop = $('#drop');
