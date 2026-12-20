@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#E9EFF3">
-<title>WingpostPay: pay five people in two countries with one signature</title>
+<title>WingpostPay: pay people in different countries with one approval</title>
 <meta name="description" content="One USDC treasury on Stellar testnet pays several people in local currency on their own QR code, after a second person approves. The fiat leg is sandbox-simulated.">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" type="image/svg+xml" href="/wingpost-mark.svg">
@@ -40,7 +40,7 @@
       </div>
     </div>
     <ol class="steps7" aria-label="The seven steps of a batch">
-      <li><span class="perf"><span class="denom denom--sm">1</span></span><p><b>Upload</b>One CSV, one row per person.</p></li>
+      <li><span class="perf"><span class="denom denom--sm">1</span></span><p><b>Upload</b>Add people by country, or one CSV.</p></li>
       <li><span class="perf"><span class="denom denom--sm">2</span></span><p><b>Pre-flight</b>Duplicate rows and QR checksums.</p></li>
       <li><span class="perf"><span class="denom denom--sm">3</span></span><p><b>Quotes</b>Gaian rate beside the Reflector mid.</p></li>
       <li><span class="perf"><span class="denom denom--sm">4</span></span><p><b>Approval</b>A second person signs.</p></li>
@@ -82,7 +82,7 @@
         <article class="fold" aria-labelledby="fh4"><i class="crease"></i>
           <span class="perf stamp-n"><span class="denom denom--sm">4</span></span>
           <h3 id="fh4">Countersign</h3>
-          <p class="fold__sub">The uploader cannot approve. A second person, the approver, can.</p>
+          <p class="fold__sub">The uploader cannot approve. The approver wallet can.</p>
           <div class="sig-wrap" data-sig></div>
           <p class="row spread" style="margin-top:.75rem"><span class="muted">The approver signs</span><span class="cachet cachet--green">Approved</span></p>
         </article>
@@ -114,8 +114,8 @@
   <div class="counter__stick">
     <div class="wrap"><div class="counter__grid">
       <div class="counter__rule">
-        <h2 id="cs-h" class="h2">The person who uploads cannot approve.</h2>
-        <p class="lead" style="margin-top:1.25rem">The operator uploads the batch. Nothing is sent until the approver, a second person, signs it. The server enforces this and stores who and when.</p>
+        <h2 id="cs-h" class="h2">The wallet that uploads cannot approve.</h2>
+        <p class="lead" style="margin-top:1.25rem">You upload the batch. Nothing is sent until your approver, a second wallet, approves it. The server enforces this and stores who and when.</p>
       </div>
       <div class="counter__card">
         <div class="flipper" id="flip">
@@ -158,7 +158,7 @@
     <div class="real-sim">
       <div><h3>Stellar</h3><p>Testnet USDC moves in seconds and every transfer has a public hash anyone can open in an explorer.</p></div>
       <div><h3>Reflector</h3><p>An on-chain FX oracle gives the mid rate. It has BRL but no VND, so Vietnamese rows say the rate is unavailable.</p></div>
-      <div><h3>Gaian</h3><p>Turns the USDC payment into a VietQR or PIX payout on the recipient's own code. In the sandbox that fiat leg is simulated.</p></div>
+      <div><h3>Gaian</h3><p>Turns the USDC payment into a local payout on the recipient's own QR code. In the sandbox that fiat leg is simulated.</p></div>
       <div><h3>Treasury key</h3><p>The server signs with a Stellar testnet key, after checking the transaction matches the order. Fystack MPC signing is not integrated yet.</p></div>
     </div>
   </div>
@@ -168,7 +168,7 @@
   <div class="wrap g14">
     <h2 id="close-h" class="display">Send the first batch.</h2>
     <div class="acts row">
-      <a class="btn" href="signin.html">Sign in</a>
+      <a class="btn" href="signin.html">Connect wallet</a>
       <a class="link" href="help.html#csv">CSV format</a>
     </div>
   </div>
