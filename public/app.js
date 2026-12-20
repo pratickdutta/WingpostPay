@@ -263,6 +263,19 @@
   $$('[data-mark]').forEach((e) => { const s = e.dataset.mark; e.innerHTML = PA.mark(s, { sim: s === 'Pending' || s === 'Failed' }); });
   preload();
 
+  // Public pages do not require a session, but must not look signed out when there is one.
+  if (!app && page !== 'signin') {
+    fetch('/api/me').then((r) => (r.ok ? r.json() : null)).then((me) => {
+      if (!me) return;
+      $$('a[href="signin.html"]').forEach((a) => {
+        a.href = 'dashboard.html';
+        a.textContent = me.name || PA.short(me.address);
+        a.title = 'Connected as ' + me.address;
+        a.classList.add('wrapany');
+      });
+    }).catch(() => { /* stays as "Connect wallet" */ });
+  }
+
   if (app) {
     const leave = async () => {
       await PA.api('/api/logout', {});

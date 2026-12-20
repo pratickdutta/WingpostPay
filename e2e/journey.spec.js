@@ -114,6 +114,11 @@ test('register, build a multi-country batch, approve with a second wallet, run, 
   expect((await c.request.get('/api/batches/' + id)).status()).toBe(404);
   expect(await (await c.request.get('/api/batches')).json()).toEqual([]);
 
+  // The home page shows the connected wallet, not "Connect wallet".
+  await a.goto('/index.html?nopre');
+  await expect(a.locator('.top-connect')).toHaveText('Asha');
+  await expect(a.getByRole('link', { name: 'Connect wallet' })).toHaveCount(0);
+
   // Disconnect ends the session on the server; connecting again returns the same account.
   await a.goto('/dashboard.html?nopre');
   const cookies = await a.context().cookies();

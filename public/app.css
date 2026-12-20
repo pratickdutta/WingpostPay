@@ -623,6 +623,7 @@ html.pre body { overflow: hidden; }
   .brand { font-size: 1.25rem; }
   .top > .link { display: none; }
   .top-connect { padding-inline: .5rem; font-size: .8125rem; white-space: nowrap; }
+  .top-connect.wrapany { display: inline-block; max-width: 8rem; overflow: hidden; text-overflow: ellipsis; line-height: 2.4; }
   .menu-btn span { display: none; }
   .menu-btn { padding: 0 .75rem; }
 }
