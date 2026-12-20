@@ -16,7 +16,12 @@
   "license": "MIT",
   "type": "module",
   "dependencies": {
-    "@stellar/stellar-sdk": "^17.5.0"
+    "@albedo-link/intent": "^0.13.0",
+    "@stellar/freighter-api": "^6.0.2",
+    "@stellar/stellar-sdk": "^17.5.0",
+    "country-to-currency": "^2.0.3",
+    "currency-codes": "^2.2.0",
+    "qrcode": "^1.5.4"
   },
   "engines": {
     "node": ">=22.5"
