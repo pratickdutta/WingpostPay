@@ -8,6 +8,7 @@ import { extname, join, normalize, sep } from 'node:path';
 import * as gaian from './lib/gaian.js';
 import * as stellar from './lib/stellar.js';
 import * as registry from './lib/registry.js';
+import * as fystack from './lib/fystack.js';
 import { COUNTRIES, parsePayouts } from './lib/csv.js';
 import { RAILS } from './lib/countries.js';
 import { createAuth, isAddress, SESSION_SECONDS } from './lib/auth.js';
@@ -33,6 +34,7 @@ db.exec('CREATE TABLE IF NOT EXISTS batch (id TEXT PRIMARY KEY, created TEXT, do
 if (!db.prepare('PRAGMA table_info(batch)').all().some((c) => c.name === 'owner')) db.exec("ALTER TABLE batch ADD COLUMN owner TEXT NOT NULL DEFAULT ''");
 db.exec('CREATE INDEX IF NOT EXISTS batch_owner ON batch (owner)');
 const auth = createAuth(db, SESSION_SECRET);
+db.exec('CREATE TABLE IF NOT EXISTS topup (key TEXT PRIMARY KEY, id TEXT, amount TEXT, wallet TEXT, status TEXT, created TEXT)');
 const save = (b) => db.prepare('INSERT INTO batch (id, created, doc, owner) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET doc=excluded.doc').run(b.id, b.createdAt, JSON.stringify(b), b.owner || '');
 const load = (id) => { const r = db.prepare('SELECT doc FROM batch WHERE id=?').get(id); return r && JSON.parse(r.doc); };
 const all = () => db.prepare('SELECT doc FROM batch ORDER BY created DESC').all().map((r) => JSON.parse(r.doc));
@@ -168,6 +170,45 @@ const report = (b) => [
   ...b.payouts.map((p) => [p.id, p.name, p.country, p.amount, p.currency, p.usdc, p.fee, p.orderId, p.tx, p.status, [p.payable === false ? 'QR only, no payout rail' : p.outcome !== 'default' ? 'sandbox simulation' : 'sandbox fiat payout', p.error].filter(Boolean).join('; '), b.approvalTx, p.receiptTx]),
 ].map((r) => r.map(csvCell).join(',')).join('\r\n');
 
+/* ---------- Fystack treasury top-up ---------- */
+const FINAL = ['SUCCESS', 'FAILED', 'CANCELLED', 'DENIED_BY_POLICY'];
+const topUps = () => db.prepare('SELECT key, id, amount, status, created FROM topup ORDER BY created DESC LIMIT 10').all();
+
+async function fystackState(me) {
+  if (!fystack.enabled() || !fystack.isAdmin(me)) return { enabled: fystack.enabled(), admin: false };
+  let source = null, error = null;
+  try {
+    source = await fystack.usdc();
+    for (const t of topUps().filter((t) => t.id && !FINAL.includes(t.status))) {
+      db.prepare('UPDATE topup SET status=? WHERE key=?').run((await fystack.status(t.id)).status, t.key);
+    }
+  } catch (e) { error = e.message; }
+  return { enabled: true, admin: true, max: fystack.maxTopUp(), source, error, topUps: topUps() };
+}
+
+async function topUp(me, body) {
+  need(fystack.enabled() && fystack.isAdmin(me), 403, 'This wallet cannot top up the treasury.');
+  const amount = String(body.amount ?? '').trim(), key = String(body.key ?? '');
+  need(/^\d{1,9}(\.\d{1,7})?$/.test(amount) && Number(amount) > 0 && Number(amount) <= fystack.maxTopUp(), 400, `Enter an amount up to ${fystack.maxTopUp()} USDC.`);
+  need(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(key), 400, 'Reload the page and try again.');
+  limit('topup:' + me, 5, 60000);
+  db.prepare("INSERT OR IGNORE INTO topup VALUES (?,NULL,?,?,'SENDING',?)").run(key, amount, me, new Date().toISOString());
+  const row = db.prepare('SELECT * FROM topup WHERE key=?').get(key);
+  need(row.amount === amount && row.wallet === me, 409, 'Reload the page and try again.');
+  if (!row.id) {
+    try {
+      // The destination is always this server's treasury, never anything the caller sends.
+      const made = await fystack.withdraw(amount, stellar.address(), key);
+      db.prepare('UPDATE topup SET id=?, status=? WHERE key=?').run(made.id, made.status, key);
+    } catch (e) {
+      // A clear refusal is recorded; after a timeout or 5xx the same key can safely be retried.
+      if (e.status >= 400 && e.status < 500 && ![409, 429].includes(e.status)) db.prepare("UPDATE topup SET status='FAILED' WHERE key=?").run(key);
+      throw e;
+    }
+  }
+  return fystackState(me);
+}
+
 /* ---------- API ---------- */
 const OUTCOMES = ['default', 'pending', 'fail', 'paidbutfailed'];
 let running = false;
@@ -207,6 +248,8 @@ async function api(req, res, path, body) {
   }
   if (path === '/api/config') return { contractId: process.env.CONTRACT_ID || null, thresholdUSDC: THRESHOLD, sourceAsset: process.env.SOURCE_ASSET === 'XLM' ? 'XLM' : 'USDC' };
   if (path === '/api/treasury') return stellar.treasury();
+  if (path === '/api/fystack' && !post) return fystackState(me.address);
+  if (path === '/api/fystack' && post) return topUp(me.address, body);
   if (path === '/api/kyc') {
     let markets = {}, error = null;
     try { need(process.env.GAIAN_USER_ID, 500, 'GAIAN_USER_ID is not set.'); markets = (await gaian.markets(process.env.GAIAN_USER_ID)).markets; } catch (e) { error = e.message; }
@@ -354,7 +397,7 @@ export const server = createServer(async (req, res) => {
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Cache-Control', 'no-store');
     // Upstream messages (Gaian, Horizon) help the operator; anything else stays generic.
-    res.end(JSON.stringify({ error: e instanceof Http || /^(Gaian|Treasury)/.test(e.message) ? e.message : 'Something went wrong. Try again.' }));
+    res.end(JSON.stringify({ error: e instanceof Http || /^(Gaian|Treasury|Fystack)/.test(e.message) ? e.message : 'Something went wrong. Try again.' }));
   }
 });
 
