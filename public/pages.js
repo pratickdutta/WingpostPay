@@ -237,16 +237,17 @@
     let timer;
     function draw() {
       clearInterval(timer);
-      const draft = b.status === 'Draft', edit = draft && operator();
-      const quoted = b.payouts.length && b.payouts.every((p) => p.quoteId);
+      const draft = b.status === 'Draft', operator = b.role === 'operator', edit = draft && operator;
+      const list = due(b), only = b.payouts.length - list.length;
+      const quoted = list.length && list.every((p) => p.quoteId);
       const tried = b.payouts.some((p) => p.quoteId || p.error);
-      const failed = b.payouts.filter((p) => !p.quoteId && p.error);
+      const failed = list.filter((p) => !p.quoteId && p.error);
       const over = b.payouts.filter((p) => p.usdc > cfg.thresholdUSDC);
       const xlm = cfg.sourceAsset === 'XLM';
       const check = (state, title, text) => '<li class="' + (state === null ? '' : state ? 'ok' : 'bad') + '">' + PA.pm(state === null ? 'Queued' : state ? 'Settled' : 'Needs review') + '<div><b>' + title + '</b><span>' + text + '</span></div></li>';
       const checks = [
         check(!b.flags.length, 'Duplicates', b.flags.length ? b.flags.length + ' flagged. Correct the CSV and upload again.' : 'No QR string or name is used twice.'),
-        check(!b.rejected.length, 'Rows and QR checksums', b.rejected.length ? b.rejected.length + ' rejected and left out.' : b.payouts.length + ' of ' + b.payouts.length + ' rows passed.'),
+        check(!b.rejected.length, 'Rows and QR checksums', b.rejected.length ? b.rejected.length + ' rejected and left out.' : b.payouts.length + ' of ' + b.payouts.length + ' rows passed.' + (only ? ' ' + only + ' QR only, not paid.' : '')),
         t.error ? check(null, 'Balance', 'Cannot check: ' + esc(t.error))
           : xlm ? check(null, 'Balance', 'Paid from XLM, converted on Stellar at send time.')
           : !quoted ? check(null, 'Balance', 'Checked once every row has a quote.')
@@ -257,19 +258,19 @@
         const has = !!p.quoteId;
         const rate = (v) => (has && v != null ? amt(v) : '–');
         const gap = !has ? '–' : p.gap == null ? '<span class="na">Rate unavailable</span>' : n2(Math.abs(p.gap)) + '% ' + (p.gap > 0 ? 'below' : 'above') + ' mid';
-        const sel = edit ? '<select id="o-' + esc(p.id) + '" data-id="' + esc(p.id) + '" aria-label="Sandbox outcome for ' + esc(p.name) + '">' + OUTCOMES.map((o) => '<option value="' + o[0] + '"' + (p.outcome === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select>' : esc((OUTCOMES.find((o) => o[0] === p.outcome) || [0, p.outcome])[1]);
-        return '<tr class="tall' + (p.error && !has ? ' flag' : '') + '"><th scope="row" class="nm" data-k="name"><span class="ell" title="' + esc(p.name) + '">' + nm(p.name, p.country) + '</span>' + (p.error && draft ? '<span class="rowerr">No quote: ' + esc(p.error) + '</span>' : '') + '</th><td class="n" data-k="amt">' + amt(p.amount) + '<span class="cur">' + esc(p.currency) + '</span></td><td class="n" data-label="USDC cost">' + (has ? n2(p.usdc) : '–') + '</td><td class="n" data-label="Fee, USD">' + (has ? n2(p.fee) : '–') + '</td><td class="n" data-label="Gaian rate">' + rate(p.eff) + '</td><td class="n" data-label="Reflector mid">' + rate(p.mid) + '</td><td class="gap-cell" data-label="Gap">' + gap + '</td><td data-label="Sandbox outcome">' + sel + (simRow(p) ? ' <span class="sim">' + SIM + '</span>' : '') + '</td></tr>';
+        const sel = p.payable === false ? 'QR only' : edit ? '<select id="o-' + esc(p.id) + '" data-id="' + esc(p.id) + '" aria-label="Sandbox outcome for ' + esc(p.name) + '">' + OUTCOMES.map((o) => '<option value="' + o[0] + '"' + (p.outcome === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select>' : esc((OUTCOMES.find((o) => o[0] === p.outcome) || [0, p.outcome])[1]);
+        return '<tr class="tall' + (p.error && !has ? ' flag' : '') + '"><th scope="row" class="nm" data-k="name"><span class="ell" title="' + esc(p.name) + '">' + nm(p.name) + '</span>' + qrLink(b, p) + (p.error && draft ? '<span class="rowerr">No quote: ' + esc(p.error) + '</span>' : '') + '</th><td class="n" data-k="amt">' + amt(p.amount) + '<span class="cur">' + esc(p.currency) + '</span></td><td class="n" data-label="USDC cost">' + (has ? n2(p.usdc) : '–') + '</td><td class="n" data-label="Fee, USD">' + (has ? n2(p.fee) : '–') + '</td><td class="n" data-label="Gaian rate">' + rate(p.eff) + '</td><td class="n" data-label="Reflector mid">' + rate(p.mid) + '</td><td class="gap-cell" data-label="Gap">' + gap + '</td><td data-label="Sandbox outcome">' + sel + (simRow(p) ? ' <span class="sim">' + SIM + '</span>' : '') + '</td></tr>';
       }).join('');
       const fee = b.payouts.reduce((s, p) => s + (p.fee || 0), 0);
-      const totals = [['Recipients', b.payouts.length], ['Batch total, USDC', quoted ? n2(b.totalUSDC) : '–'], ['Of which fees', quoted ? n2(fee) : '–'], ['Treasury now', t.error ? '–' : n2(t.balanceUSDC)], ['Treasury after', quoted && !t.error && !xlm ? n2(t.balanceUSDC - b.totalUSDC) : '–']];
-      const why = !draft ? 'This batch is no longer a draft, so quotes and outcomes are fixed.' : b.flags.length ? 'Fix the duplicate rows before approval.' : !quoted ? (operator() ? 'Every row needs a quote before approval.' : 'Waiting for the operator to get quotes.') : '';
+      const totals = [['Recipients to pay', list.length], ['Batch total, USDC', quoted ? n2(b.totalUSDC) : '–'], ['Of which fees', quoted ? n2(fee) : '–'], ['Treasury now', t.error ? '–' : n2(t.balanceUSDC)], ['Treasury after', quoted && !t.error && !xlm ? n2(t.balanceUSDC - b.totalUSDC) : '–']];
+      const why = !draft ? 'This batch is no longer a draft, so quotes and outcomes are fixed.' : b.flags.length ? 'Fix the duplicate rows before approval.' : !quoted ? !list.length ? 'No row in this batch has a payout rail.' : (operator ? 'Every row needs a quote before approval.' : 'Waiting for the uploader to get quotes.') : '';
       const n = next(b);
       show(batchHead(b) +
-        (failed.length && draft ? notice(failed.length + ' of ' + b.payouts.length + ' rows have no quote. ' + failed[0].error) : '') +
+        (failed.length && draft ? notice(failed.length + ' of ' + list.length + ' rows have no quote. ' + failed[0].error) : '') +
         '<section class="sheet"><div class="row spread" style="align-items:flex-start"><h2>Pre-flight checks</h2>' +
         (draft && quoted ? '<div class="timer" id="timer"><div><p class="note">Quotes expire in</p><p class="big fig" id="clock">–</p></div></div>' : '') + '</div><ul class="pre">' + checks + '</ul>' +
-        '<p class="note" id="expired" hidden style="margin-top:1rem">These quotes have expired. ' + (operator() ? 'Get fresh quotes to see current prices.' : 'The operator can fetch fresh ones.') + ' At execution every payout is quoted again and held if the price rose more than 2%.</p></section>' +
-        '<section class="sheet"><div class="row spread"><h2>Quotes</h2>' + (edit && b.payouts.length ? '<button type="button" class="btn' + (tried ? ' btn--ghost' : '') + ' btn--sm" id="quote">' + (tried ? 'Get fresh quotes' : 'Get quotes') + '</button>' : '') + '</div>' +
+        '<p class="note" id="expired" hidden style="margin-top:1rem">These quotes have expired. ' + (operator ? 'Get fresh quotes to see current prices.' : 'The uploader can fetch fresh ones.') + ' At execution every payout is quoted again and held if the price rose more than 2%.</p></section>' +
+        '<section class="sheet"><div class="row spread"><h2>Quotes</h2>' + (edit && list.length ? '<button type="button" class="btn' + (tried ? ' btn--ghost' : '') + ' btn--sm" id="quote">' + (tried ? 'Get fresh quotes' : 'Get quotes') + '</button>' : '') + '</div>' +
         '<div class="tablewrap"><table class="ledger"><caption class="vh">Quote and sandbox outcome per payout</caption><thead><tr><th scope="col">Recipient</th><th scope="col" class="n">Gets</th><th scope="col" class="n">USDC cost</th><th scope="col" class="n">Fee, USD</th><th scope="col" class="n">Gaian rate</th><th scope="col" class="n">Reflector mid</th><th scope="col">Gap</th><th scope="col">Sandbox outcome</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
         '<p class="note" style="margin-top:.75rem">Rates are local currency per USDC (Gaian) and per USD (Reflector). Outcomes other than Default are a <span class="sim">' + SIM + '</span>.</p></section>' +
         '<section class="sheet"><h2>Batch total against the treasury</h2><dl class="totals">' + totals.map((x) => '<div><dt>' + x[0] + '</dt><dd class="fig">' + x[1] + '</dd></div>').join('') + '</dl>' +
@@ -284,7 +285,7 @@
         catch (e) { draw(); actError(e.message); }
       }));
       if ($('#clock')) {
-        const end = Math.min(...b.payouts.map((p) => expiry(p.expiresAt)));
+        const end = Math.min(...due(b).map((p) => expiry(p.expiresAt)));
         const tick = () => {
           if (!Number.isFinite(end)) return;
           const left = Math.max(0, Math.round((end - Date.now()) / 1000));
