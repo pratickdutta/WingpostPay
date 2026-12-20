@@ -9,6 +9,9 @@ import * as gaian from './lib/gaian.js';
 import * as stellar from './lib/stellar.js';
 import * as registry from './lib/registry.js';
 import { COUNTRIES, parsePayouts } from './lib/csv.js';
+import { RAILS } from './lib/countries.js';
+import { createAuth, isAddress, SESSION_SECONDS } from './lib/auth.js';
+import QRCode from 'qrcode';
 
 const ROOT = fileURLToPath(new URL('./public', import.meta.url));
 const SESSION_SECRET = process.env.SESSION_SECRET || randomBytes(32).toString('hex');
@@ -55,11 +58,11 @@ function limit(key, max, ms) {
 }
 
 /* ---------- payout logic ---------- */
-const DONE = ['Settled', 'Failed', 'Needs review'];
+const DONE = ['Settled', 'Failed', 'Needs review', 'QR only'];
 const cost = (p) => (p.usdc || 0) + (p.fee || 0);
 
 async function quoteOne(p) {
-  const q = await gaian.quote({ qrString: p.qr, amount: p.amount, chainId: 148, settlementCurrency: 'USDC', country: p.country, userId: process.env.GAIAN_USER_ID, fromAddress: (await stellar.treasury()).address });
+  const q = await gaian.quote({ qrString: p.qr, amount: p.amount, chainId: 148, settlementCurrency: 'USDC', country: p.country, ...(p.network && { network: p.network }), userId: process.env.GAIAN_USER_ID, fromAddress: stellar.address() });
   const usdc = Number(q.settlementAmount);
   const mid = await stellar.midRate(p.currency);
   const eff = p.amount / usdc;
@@ -146,7 +149,7 @@ for (const b of all().filter((b) => b.status === 'Running')) {
 const csvCell = (v) => { const s = String(v ?? ''); return `"${(/^[=+\-@\t\r]/.test(s) ? "'" : '') + s.replace(/"/g, '""')}"`; };
 const report = (b) => [
   ['payout_id', 'name', 'country', 'local_amount', 'currency', 'usdc', 'fee_usd', 'gaian_order', 'stellar_tx', 'status', 'note', 'onchain_approval_tx', 'onchain_receipt_tx'],
-  ...b.payouts.map((p) => [p.id, p.name, p.country, p.amount, p.currency, p.usdc, p.fee, p.orderId, p.tx, p.status, [p.outcome !== 'default' ? 'sandbox simulation' : 'sandbox fiat payout', p.error].filter(Boolean).join('; '), b.approvalTx, p.receiptTx]),
+  ...b.payouts.map((p) => [p.id, p.name, p.country, p.amount, p.currency, p.usdc, p.fee, p.orderId, p.tx, p.status, [p.payable === false ? 'QR only, no payout rail' : p.outcome !== 'default' ? 'sandbox simulation' : 'sandbox fiat payout', p.error].filter(Boolean).join('; '), b.approvalTx, p.receiptTx]),
 ].map((r) => r.map(csvCell).join(',')).join('\r\n');
 
 /* ---------- API ---------- */
