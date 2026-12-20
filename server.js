@@ -24,9 +24,18 @@ const USERS = ['OPERATOR', 'APPROVER']
 // shortcut: whole batch stored as one JSON column, split into tables if batches grow or need querying.
 const db = new DatabaseSync(process.env.DB_FILE || 'wingpostpay.db');
 db.exec('CREATE TABLE IF NOT EXISTS batch (id TEXT PRIMARY KEY, created TEXT, doc TEXT)');
-const save = (b) => db.prepare('INSERT INTO batch VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET doc=excluded.doc').run(b.id, b.createdAt, JSON.stringify(b));
+if (!db.prepare('PRAGMA table_info(batch)').all().some((c) => c.name === 'owner')) db.exec("ALTER TABLE batch ADD COLUMN owner TEXT NOT NULL DEFAULT ''");
+db.exec('CREATE INDEX IF NOT EXISTS batch_owner ON batch (owner)');
+const auth = createAuth(db, SESSION_SECRET);
+const save = (b) => db.prepare('INSERT INTO batch (id, created, doc, owner) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET doc=excluded.doc').run(b.id, b.createdAt, JSON.stringify(b), b.owner || '');
 const load = (id) => { const r = db.prepare('SELECT doc FROM batch WHERE id=?').get(id); return r && JSON.parse(r.doc); };
 const all = () => db.prepare('SELECT doc FROM batch ORDER BY created DESC').all().map((r) => JSON.parse(r.doc));
+// A wallet sees its own batches, those of owners who name it as approver, and those it approved.
+const visible = (me) => db.prepare("SELECT doc FROM batch WHERE owner=?1 OR owner IN (SELECT address FROM user WHERE approver=?1) OR json_extract(doc,'$.approvedBy')=?1 ORDER BY created DESC").all(me).map((r) => JSON.parse(r.doc));
+const approverOf = (b) => b.approvedBy || auth.user(b.owner)?.approver || '';
+const roleOf = (b, me) => (b.owner === me ? 'operator' : approverOf(b) === me ? 'approver' : null);
+const label = (address) => (address ? auth.user(address)?.name || address.slice(0, 4) + '…' + address.slice(-4) : '');
+const view = (b, me) => ({ ...b, role: roleOf(b, me), approver: approverOf(b), uploaderName: label(b.owner), approverName: label(approverOf(b)), digest: registry.rowsHash(b.payouts).toString('hex') });
 
 class Http extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 const need = (cond, code, msg) => { if (!cond) throw new Http(code, msg); };
