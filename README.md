@@ -6,6 +6,8 @@ WingpostPay lets a small NGO, DAO or remote team pay people in different countri
 
 Built for the Stellar **Payments with Fystack & Gaian** track.
 
+**[Project report (PDF)](docs/WingpostPay-Project-Report.pdf)**
+
 ![Home](docs/screenshots/home.png)
 
 ## Contents
@@ -235,7 +237,7 @@ All values are placeholders in [`.env.example`](.env.example).
 | `GAIAN_USER_ID`, `STELLAR_SECRET`, `SESSION_SECRET` | Added by setup | Gaian user, treasury key, sign-in secret |
 | `APPROVER_SECRET`, `CONTRACT_ID` | Optional, added by setup | On-chain registry |
 | `APP_DOMAIN` | **Production** | Public host name; sign-in is bound to it |
-| `APPROVER_WALLETS` | **Production** | Wallets allowed to approve, comma-separated |
+| `APPROVER_WALLETS` | **Production** | Wallets allowed to approve, comma-separated, or `*` for anyone |
 | `NODE_ENV=production`, `TRUST_PROXY=1` | Deployment | Secure cookies and HSTS; trust one reverse proxy |
 | `PORT`, `DB_FILE` | No | 3000, `wingpostpay.db` |
 | `SOURCE_ASSET`, `MAX_XLM_PER_PAYOUT` | No | `USDC` or `XLM`; 2000 |
@@ -257,12 +259,30 @@ The JavaScript tests run offline against stand-ins for Horizon, Soroban, Gaian a
 
 ## Deployment
 
-1. Use a host that runs a long-lived Node process with a persistent disk. Serverless hosting will not work.
-2. Run one instance.
-3. Set the variables above, including `NODE_ENV=production`, `APP_DOMAIN` and `APPROVER_WALLETS`.
-4. Serve over HTTPS and run `npm start`.
-5. Back up the database file and test that a copy restores.
-6. Set spending alerts on the host and API accounts.
+The app needs one long-running Node process and a persistent disk. Serverless hosting such as Vercel will not work.
+
+### Railway
+
+1. Create a project from this GitHub repository. [`railway.json`](railway.json) sets the start command.
+2. Add a **volume** to the service, mounted at `/data`.
+3. In **Settings → Networking**, generate a domain.
+4. Add the variables below, then deploy.
+
+| Variable | Value |
+|---|---|
+| `NODE_ENV` | `production` |
+| `APP_DOMAIN` | the generated domain, without `https://` |
+| `TRUST_PROXY` | `1` |
+| `DB_FILE` | `/data/wingpostpay.db` |
+| `APPROVER_WALLETS` | `*` for an open demo, otherwise a list of wallets |
+| `DAILY_USDC_CAP` | a low number, such as `100` |
+| From your `.env` | `GAIAN_API_KEY`, `GAIAN_API_SECRET`, `GAIAN_USER_ID`, `STELLAR_SECRET`, `APPROVER_SECRET`, `CONTRACT_ID`, `SESSION_SECRET`, `SOURCE_ASSET` |
+
+Do not run more than one instance. Back up the volume if the data matters.
+
+### Trying the demo
+
+Any wallet can sign in and be an operator. In **Settings** it names a second wallet as approver. On the **Dashboard**, **Add USDC** moves testnet USDC from that wallet into the shared treasury (the wallet needs testnet XLM, a USDC trustline and USDC from the [Circle faucet](https://faucet.circle.com)).
 
 ## Security
 
@@ -276,7 +296,7 @@ The JavaScript tests run offline against stand-ins for Horizon, Soroban, Gaian a
 ## Known limitations
 
 - **Testnet only; the fiat leg is simulated.** Do not point this at real money.
-- One shared treasury and one Gaian KYC user. Without `APPROVER_WALLETS`, one person with two wallets can approve their own batch, up to the daily cap.
+- One shared treasury and one Gaian KYC user. Deposits are not tracked per wallet. With `APPROVER_WALLETS=*` anyone can approve with a second wallet of their own and spend the treasury, up to the daily cap.
 - Approval is authorised by the approver's session; their wallet does not sign each batch.
 - Recipient names and account numbers are stored unencrypted in SQLite. There is no account or data deletion, automatic backup or security alerting yet.
 - Sessions last 8 hours with no idle timeout.
