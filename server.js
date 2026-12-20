@@ -209,17 +209,23 @@ async function api(req, res, path, body) {
     try { need(process.env.GAIAN_USER_ID, 500, 'GAIAN_USER_ID is not set.'); markets = (await gaian.markets(process.env.GAIAN_USER_ID)).markets; } catch (e) { error = e.message; }
     return Object.keys(RAILS).map((country) => ({ country, name: COUNTRIES[country].name, currency: COUNTRIES[country].currency, rail: RAILS[country].rail, state: markets[country]?.status || 'UNKNOWN', error }));
   }
-  if (path === '/api/batches' && req.method === 'GET') {
-    return all().map((b) => ({ id: b.id, createdAt: b.createdAt, uploader: b.uploader, status: b.status, totalUSDC: b.totalUSDC, approvedBy: b.approvedBy, recipients: b.payouts.length }));
+  if (path === '/api/batches' && !post) {
+    return visible(me.address).map((b) => ({ id: b.id, createdAt: b.createdAt, uploader: b.owner, uploaderName: label(b.owner), status: b.status, totalUSDC: b.totalUSDC, approvedBy: b.approvedBy, approvedByName: label(b.approvedBy), role: roleOf(b, me.address), recipients: b.payouts.length }));
   }
-  if (path === '/api/batches' && req.method === 'POST') {
-    operator();
+  if (path === '/api/batches') {
+    limit('upload:' + me.address, 30, 60000);
+    limit('upload-ip:' + ip, 60, 60000);
+    const drafts = db.prepare("SELECT COUNT(*) n FROM batch WHERE owner=? AND json_extract(doc,'$.status')='Draft'").get(me.address).n;
+    need(drafts < 50, 429, 'You have 50 draft batches. Ask your approver to reject old ones first.');
     let parsed;
-    try { parsed = parsePayouts(body.csv); } catch (e) { throw new Http(400, e.message); }
-    const b = { id: 'WP-' + new Date().toISOString().slice(0, 10).replace(/-/g, '') + '-' + randomBytes(3).toString('hex'), createdAt: new Date().toISOString(), uploader: me.name, status: 'Draft', totalUSDC: 0, approvedBy: null, approvedAt: null, flags: parsed.flags, rejected: parsed.rejected,
-      payouts: parsed.payouts.map((p) => ({ id: randomUUID().slice(0, 8), ...p, status: 'Queued', outcome: 'default', error: null })) };
+    try {
+      need(Array.isArray(body.people) || typeof body.csv === 'string', 400, 'Send a CSV or a list of people.');
+      parsed = parsePayouts(Array.isArray(body.people) ? body.people : body.csv);
+    } catch (e) { throw new Http(400, e.message); }
+    const b = { id: 'WP-' + new Date().toISOString().slice(0, 10).replace(/-/g, '') + '-' + randomBytes(6).toString('hex'), createdAt: new Date().toISOString(), owner: me.address, uploader: me.address, status: 'Draft', totalUSDC: 0, approvedBy: null, approvedAt: null, flags: parsed.flags, rejected: parsed.rejected,
+      payouts: parsed.payouts.map((p) => ({ id: randomUUID().slice(0, 8), ...p, status: p.payable ? 'Queued' : 'QR only', outcome: 'default', error: null })) };
     save(b);
-    return b;
+    return view(b, me.address);
   }
 
   const m = /^\/api\/batches\/([\w-]+)(?:\/(quote|outcome|approve|reject|run|report\.csv))?$/.exec(path);
