@@ -168,3 +168,19 @@ test('Fystack top-up: admins only, capped, sent once, and only to the treasury',
   assert.deepEqual([stub.withdrawals[0].recipient_address, stub.withdrawals[0].amount, stub.withdrawals[0].asset_id], [address, '5', 'asset-1']);
   assert.equal((await (await call('/api/fystack', undefined, a.cookie)).json()).topUps[0].status, 'SUCCESS');
 });
+
+test('the approver is fixed at upload, lists match access, and unusable uploads leave no draft', async () => {
+  const [o, a1, a2] = [Keypair.random(), Keypair.random(), Keypair.random()];
+  const owner = await signIn(o), first = await signIn(a1), second = await signIn(a2);
+  const list = async (who) => (await call('/api/batches', undefined, who.cookie)).json();
+  await call('/api/me', { approver: a1.publicKey() }, owner.cookie);
+  const b = await (await call('/api/batches', { csv: sample() }, owner.cookie)).json();
+  await call('/api/me', { approver: a2.publicKey() }, owner.cookie);
+  assert.equal((await call('/api/batches/' + b.id, undefined, second.cookie)).status, 404);
+  assert.equal((await list(second)).length, 0);
+  assert.equal((await list(first))[0].id, b.id);
+  await call('/api/batches', { csv: 'name,country,qr,amount,currency\nA,VN,abc,1,VND' }, owner.cookie);
+  assert.equal((await list(owner)).length, 1);
+  assert.equal((await call('/dashboard.html%3A%3A%24DATA')).status, 404);
+  assert.equal((await call(`/api/batches/${b.id}/refresh`, {}, owner.cookie)).status, 409, 'not run yet');
+});

@@ -39,8 +39,8 @@ const save = (b) => db.prepare('INSERT INTO batch (id, created, doc, owner) VALU
 const load = (id) => { const r = db.prepare('SELECT doc FROM batch WHERE id=?').get(id); return r && JSON.parse(r.doc); };
 const all = () => db.prepare('SELECT doc FROM batch ORDER BY created DESC').all().map((r) => JSON.parse(r.doc));
 // A wallet sees its own batches, those of owners who name it as approver, and those it approved.
-const visible = (me) => db.prepare("SELECT doc FROM batch WHERE owner=?1 OR owner IN (SELECT address FROM user WHERE approver=?1) OR json_extract(doc,'$.approvedBy')=?1 ORDER BY created DESC").all(me).map((r) => JSON.parse(r.doc));
-const approverOf = (b) => b.approvedBy || auth.user(b.owner)?.approver || '';
+const visible = (me) => db.prepare("SELECT doc FROM batch WHERE owner=?1 OR owner IN (SELECT address FROM user WHERE approver=?1) OR json_extract(doc,'$.approvedBy')=?1 OR json_extract(doc,'$.approver')=?1 ORDER BY created DESC").all(me).map((r) => JSON.parse(r.doc)).filter((b) => roleOf(b, me));
+const approverOf = (b) => b.approvedBy || b.approver || auth.user(b.owner)?.approver || '';
 const roleOf = (b, me) => (b.owner === me ? 'operator' : approverOf(b) === me ? 'approver' : null);
 const label = (address) => (address ? auth.user(address)?.name || address.slice(0, 4) + '…' + address.slice(-4) : '');
 const view = (b, me) => ({ ...b, role: roleOf(b, me), approver: approverOf(b), uploaderName: label(b.owner), approverName: label(approverOf(b)), digest: registry.rowsHash(b.payouts).toString('hex') });
@@ -52,14 +52,24 @@ const need = (cond, code, msg) => { if (!cond) throw new Http(code, msg); };
 const cookie = (value, age) => `wp=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}${PROD ? '; Secure' : ''}`;
 const token = (req) => /(?:^|; )wp=([^;]+)/.exec(req.headers.cookie || '')?.[1] || '';
 // Behind one trusted proxy the last forwarded entry is the client; otherwise the header is ignored.
-const clientIp = (req) => (TRUST_PROXY && String(req.headers['x-forwarded-for'] || '').split(',').at(-1).trim()) || req.socket.remoteAddress;
+function network(ip = '') {
+  if (!ip.includes(':') || ip.includes('.')) return ip;
+  const [head, tail = ''] = ip.split('::').map((s) => (s ? s.split(':') : []).join(':'));
+  const a = head ? head.split(':') : [], z = tail ? tail.split(':') : [];
+  return [...a, ...Array(Math.max(0, 8 - a.length - z.length)).fill('0'), ...z].slice(0, 4).join(':');
+}
+const clientIp = (req) => network((TRUST_PROXY && String(req.headers['x-forwarded-for'] || '').split(',').at(-1).trim()) || req.socket.remoteAddress);
 // shortcut: in-memory limiter, resets on restart and per instance; use a shared store if scaled out.
 const hits = new Map();
 function limit(key, max, ms) {
-  const now = Date.now(), list = (hits.get(key) || []).filter((t) => now - t < ms);
+  const now = Date.now(), list = (hits.get(key)?.list || []).filter((t) => now - t < ms);
   need(list.length < max, 429, 'Too many requests. Wait a minute and try again.');
-  if (hits.size > 10000) hits.clear();
-  hits.set(key, [...list, now]);
+  if (!hits.has(key) && hits.size >= 10000) {
+    // Drop only expired entries: flooding with new keys must not unblock anyone.
+    for (const [k, v] of hits) if (now - v.at >= v.ms) hits.delete(k);
+    need(hits.size < 10000, 429, 'The server is busy. Wait a minute and try again.');
+  }
+  hits.set(key, { list: [...list, now], at: now, ms });
 }
 
 /* ---------- payout logic ---------- */
@@ -95,11 +105,13 @@ async function quoteBatch(b) {
   b.totalUSDC = +b.payouts.reduce((s, p) => s + (p.usdc || 0), 0).toFixed(7);
 }
 
+const verdict = (p, s) => (s.status === 10 ? Object.assign(p, { status: 'Settled', error: null })
+  : [20, 21, 22].includes(s.status) ? Object.assign(p, { status: 'Failed', error: 'Gaian: ' + (s.statusLabel || 'order failed') }) : null);
+
 async function settle(b, p) {
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 10; i++) {
     const s = await gaian.status(p.orderId);
-    if (s.status === 10) return Object.assign(p, { status: 'Settled', error: null });
-    if ([20, 21, 22].includes(s.status)) return Object.assign(p, { status: 'Failed', error: 'Gaian: ' + (s.statusLabel || 'order failed') });
+    if (verdict(p, s)) return;
     if (i > 4) { p.status = 'Pending'; save(b); }
     await new Promise((r) => setTimeout(r, 3000));
   }
@@ -129,13 +141,14 @@ async function runOne(b, p) {
     if (v.status === 2) return Object.assign(p, { status: 'Failed', error: v.message || 'Gaian rejected the transfer' });
     await settle(b, p);
     // The receipt goes on-chain after the money has moved, so a failure here never changes the payout status.
-    if (registry.enabled()) p.receiptTx = await registry.record(b.id, b.payouts.indexOf(p), p.tx).catch((e) => { console.error(e.message); return null; });
+    if (registry.enabled()) p.receiptTx = await registry.record(b, b.payouts.indexOf(p), p.tx).catch((e) => { console.error(e.message); return null; });
   } catch (e) {
     const why = e.response?.data?.extras?.result_codes ? JSON.stringify(e.response.data.extras.result_codes) : e.message;
     // Once a hash exists the money may have moved: a person has to check before any resend.
     const safe = e.response || /^(Gaian|Treasury|Refused)/.test(why) ? why : 'Unexpected error';
     if (safe !== why) console.error('payout failed:', why);
-    Object.assign(p, { status: p.tx ? 'Needs review' : 'Failed', error: safe });
+    // A Horizon result code means the transaction was refused, so nothing moved.
+    Object.assign(p, { status: p.tx && !e.response?.data?.extras?.result_codes ? 'Needs review' : 'Failed', error: safe });
   }
 }
 
@@ -159,7 +172,7 @@ async function run(b) {
 
 // A restart mid-run must not resend anything.
 for (const b of all().filter((b) => b.status === 'Running')) {
-  for (const p of b.payouts) if (!DONE.includes(p.status)) Object.assign(p, { status: 'Needs review', error: 'Server restarted during the run; check the transaction before paying again' });
+  for (const p of b.payouts) if (!DONE.includes(p.status)) Object.assign(p, p.tx ? { status: 'Needs review', error: 'Server restarted during the run; check the transaction before paying again' } : { status: 'Failed', error: 'Not sent: the server restarted before this payout' });
   b.status = 'Done';
   save(b);
 }
@@ -256,7 +269,7 @@ async function api(req, res, path, body) {
     return Object.keys(RAILS).map((country) => ({ country, name: COUNTRIES[country].name, currency: COUNTRIES[country].currency, rail: RAILS[country].rail, state: markets[country]?.status || 'UNKNOWN', error }));
   }
   if (path === '/api/batches' && !post) {
-    return visible(me.address).map((b) => ({ id: b.id, createdAt: b.createdAt, uploader: b.owner, uploaderName: label(b.owner), status: b.status, totalUSDC: b.totalUSDC, approvedBy: b.approvedBy, approvedByName: label(b.approvedBy), role: roleOf(b, me.address), recipients: b.payouts.length }));
+    return visible(me.address).map((b) => ({ id: b.id, createdAt: b.createdAt, uploader: b.owner, uploaderName: label(b.owner), status: b.status, quoted: b.payouts.every((p) => p.payable === false || p.quoteId), totalUSDC: b.totalUSDC, approvedBy: b.approvedBy, approvedByName: label(b.approvedBy), role: roleOf(b, me.address), recipients: b.payouts.length }));
   }
   if (path === '/api/batches') {
     limit('upload:' + me.address, 30, 60000);
@@ -268,13 +281,13 @@ async function api(req, res, path, body) {
       need(Array.isArray(body.people) || typeof body.csv === 'string', 400, 'Send a CSV or a list of people.');
       parsed = parsePayouts(Array.isArray(body.people) ? body.people : body.csv);
     } catch (e) { throw new Http(400, e.message); }
-    const b = { id: 'WP-' + new Date().toISOString().slice(0, 10).replace(/-/g, '') + '-' + randomBytes(6).toString('hex'), createdAt: new Date().toISOString(), owner: me.address, uploader: me.address, status: 'Draft', totalUSDC: 0, approvedBy: null, approvedAt: null, flags: parsed.flags, rejected: parsed.rejected,
+    const b = { id: 'WP-' + new Date().toISOString().slice(0, 10).replace(/-/g, '') + '-' + randomBytes(6).toString('hex'), createdAt: new Date().toISOString(), owner: me.address, uploader: me.address, approver: me.approver, status: 'Draft', totalUSDC: 0, approvedBy: null, approvedAt: null, flags: parsed.flags, rejected: parsed.rejected,
       payouts: parsed.payouts.map((p) => ({ id: randomUUID().slice(0, 8), ...p, status: p.payable ? 'Queued' : 'QR only', outcome: 'default', error: null })) };
-    save(b);
+    if (b.payouts.length) save(b); // nothing payable to keep when every row was rejected
     return view(b, me.address);
   }
 
-  const m = /^\/api\/batches\/([\w-]+)(?:\/(quote|outcome|approve|reject|run|report\.csv|qr\/[\w-]+\.svg))?$/.exec(path);
+  const m = /^\/api\/batches\/([\w-]+)(?:\/(quote|outcome|approve|reject|run|refresh|report\.csv|qr\/[\w-]+\.svg))?$/.exec(path);
   need(m, 404, 'Not found.');
   const b = load(m[1]), action = m[2];
   // Someone else's batch looks exactly like a missing one.
@@ -295,10 +308,13 @@ async function api(req, res, path, body) {
   const operator = () => need(b.owner === me.address, 403, 'Only the wallet that uploaded this batch can do this.');
   const unchanged = () => { const now = load(b.id); return now.status === 'Draft' && JSON.stringify(now.payouts) === JSON.stringify(b.payouts); };
   if (action === 'quote') {
-    operator(); need(b.status === 'Draft', 409, 'Only a draft batch can be quoted.'); limit('quote:' + me.address, 10, 60000);
+    operator(); need(b.status === 'Draft', 409, 'Only a draft batch can be quoted.'); limit('quote:' + me.address, 10, 60000); limit('quote-ip:' + ip, 20, 60000);
     await quoteBatch(b);
     // Reload: the batch may have been approved while quotes were in flight.
-    need(load(b.id).status === 'Draft', 409, 'The batch changed while quoting.');
+    const now = load(b.id);
+    need(now.status === 'Draft', 409, 'The batch changed while quoting.');
+    // Outcomes picked while Gaian was answering must survive this save.
+    b.payouts.forEach((p, i) => { p.outcome = now.payouts[i].outcome; });
   } else if (action === 'outcome') {
     operator(); need(b.status === 'Draft', 409, 'Outcomes are fixed once the batch is approved.');
     const p = b.payouts.find((p) => p.id === body.payoutId);
@@ -329,6 +345,9 @@ async function api(req, res, path, body) {
       capped(); // again after the last await, so two approvals cannot both slip under it
       Object.assign(b, { status: 'Approved', approvedBy: me.address, approvedAt: new Date().toISOString() });
     } else b.status = 'Rejected';
+  } else if (action === 'refresh') {
+    operator(); need(b.status === 'Done', 409, 'Only a finished run can be refreshed.'); limit('refresh:' + me.address, 6, 60000);
+    for (const p of b.payouts.filter((p) => p.status === 'Pending' && p.orderId).slice(0, 25)) verdict(p, await gaian.status(p.orderId));
   } else {
     operator(); need(!running, 409, 'Another batch is running.'); need(load(b.id).status === 'Approved', 409, 'The batch has to be approved first.');
     b.status = 'Running'; save(b); running = true;
@@ -342,8 +361,8 @@ async function api(req, res, path, body) {
 
 /* ---------- HTTP ---------- */
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.png': 'image/png', '.csv': 'text/csv; charset=utf-8' };
-// 'unsafe-inline' is for the pages' one-line preloader script and inline styles.
-const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+// The hash is the pages' one-line preloader script; 'unsafe-inline' is for inline styles only.
+const CSP = "default-src 'self'; script-src 'self' 'sha256-3FJSsw+skJP1AehrC7rAboaebjlFQ8NJP78Fi65FXdc='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 // Wallet client libraries, served from node_modules so the CSP stays 'self'.
 const VENDOR = {
@@ -382,8 +401,9 @@ export const server = createServer(async (req, res) => {
       return res.end(await readFile(VENDOR[path]));
     }
     if (PRIVATE.test(path) && !auth.session(token(req))) { res.writeHead(302, { Location: '/signin.html', 'Cache-Control': 'no-store' }); return res.end(); }
-    const file = join(ROOT, normalize(path === '/' ? '/index.html' : decode(path)));
-    need(file.startsWith(ROOT + sep), 404, 'Not found.');
+    const wanted = path === '/' ? '/index.html' : decode(path);
+    const file = join(ROOT, normalize(wanted));
+    need(file.startsWith(ROOT + sep) && !wanted.includes(':'), 404, 'Not found.');
     const data = await readFile(file).catch(() => { throw new Http(404, 'Not found.'); });
     res.setHeader('Content-Type', TYPES[extname(file)] || 'application/octet-stream');
     res.end(data);
@@ -404,5 +424,6 @@ export const server = createServer(async (req, res) => {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (!process.env.SESSION_SECRET) console.warn('SESSION_SECRET is not set: a restart drops pending sign-in challenges.');
   if (PROD && !APP_DOMAIN) throw new Error('Set APP_DOMAIN in production: wallet sign-in is bound to it.');
+  if (PROD && !APPROVERS.length) throw new Error('Set APPROVER_WALLETS in production: without it anyone can approve their own payouts with a second wallet.');
   server.listen(Number(process.env.PORT || 3000), () => console.log('WingpostPay on http://localhost:' + server.address().port));
 }
