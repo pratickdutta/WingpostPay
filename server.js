@@ -170,22 +170,28 @@ const OUTCOMES = ['default', 'pending', 'fail', 'paidbutfailed'];
 let running = false;
 
 async function api(req, res, path, body) {
-  const ip = req.socket.remoteAddress;
-  if (path === '/api/login' && req.method === 'POST') {
-    limit('login:' + ip, 8, 60000);
-    const name = String(body.name || ''), password = String(body.password || '');
-    need(name.length <= 80 && password.length <= 128, 400, 'Name or password is too long.');
-    const u = USERS.find((u) => u.name.toLowerCase() === name.trim().toLowerCase() && same(u.password, password));
-    need(u, 401, 'Name or password is wrong.');
-    const payload = Buffer.from(JSON.stringify({ name: u.name, role: u.role, exp: Date.now() + 8 * 3600e3 })).toString('base64url');
-    res.setHeader('Set-Cookie', cookie(payload + '.' + mac(payload), 8 * 3600));
-    return { name: u.name, role: u.role };
+  const ip = clientIp(req);
+  const domain = APP_DOMAIN || req.headers.host || 'localhost';
+  const post = req.method === 'POST';
+  if (path === '/api/countries') return Object.entries(COUNTRIES).map(([code, c]) => ({ code, name: c.name, currency: c.currency, rail: c.rail, build: c.build })).sort((a, b) => a.name.localeCompare(b.name));
+  if (path === '/api/auth/challenge' && post) {
+    limit('challenge:' + ip, 20, 60000);
+    need(isAddress(body.address), 400, 'That is not a Stellar wallet address.');
+    return auth.challenge(body.address, domain);
   }
-  if (path === '/api/logout' && req.method === 'POST') { res.setHeader('Set-Cookie', cookie('', 0)); return {}; }
-  const me = session(req);
+  if (path === '/api/auth/verify' && post) {
+    limit('verify:' + ip, 20, 60000);
+    const done = typeof body.transaction === 'string' && auth.verify(body.transaction, domain);
+    need(done, 401, 'The signature was not accepted. Connect the wallet and sign again.');
+    auth.logout(token(req));
+    res.setHeader('Set-Cookie', cookie(done.token, SESSION_SECONDS));
+    return { ...done.user, isNew: done.isNew };
+  }
+  if (path === '/api/logout' && post) { auth.logout(token(req)); res.setHeader('Set-Cookie', cookie('', 0)); return {}; }
+  const me = auth.session(token(req));
   need(me, 401, 'Sign in first.');
-  limit('api:' + ip, 240, 60000);
-  const operator = () => need(me.role === 'operator', 403, 'Only the payout operator can do this.');
+  limit('api:' + ip, 600, 60000);
+  limit('user:' + me.address, 600, 60000);
 
   if (path === '/api/me') return { name: me.name, role: me.role };
   if (path === '/api/config') return { contractId: process.env.CONTRACT_ID || null, thresholdUSDC: THRESHOLD, sourceAsset: process.env.SOURCE_ASSET === 'XLM' ? 'XLM' : 'USDC' };
