@@ -341,6 +341,17 @@ legend { padding: 0; font-weight: 600; margin-bottom: .35rem; }
 .rejbox .frame input { min-height: 44px; }
 .stickybar { position: sticky; bottom: calc(var(--foot) * 0 + 0px); background: var(--ground); padding: 1rem .75rem; border-top: 1px solid var(--hair); margin-top: 1.5rem; display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; z-index: 5; }
 
+.group { margin-top: 1.5rem; border-top: 1px solid var(--navy); padding-top: .75rem; }
+.group legend { float: left; width: 100%; font: 400 1.4rem/1.2 var(--f-disp); margin-bottom: .75rem; }
+.group legend .muted { font: italic 400 1rem var(--f-disp); }
+.group ol { clear: both; }
+.person { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .75rem 1rem; align-items: end; padding-block: .85rem; border-bottom: 1px solid var(--hair); }
+.person .field + .field { margin-top: 0; }
+.person .lab { display: block; }
+.person > button { justify-self: start; }
+.wallets { display: grid; gap: .75rem; margin-top: 1.25rem; }
+.wallets .btn { width: 100%; }
+
 /* ---------- review ---------- */
 .pre { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 1rem; }
 .pre li { display: flex; gap: .8rem; align-items: flex-start; padding: .85rem 1rem; border: 1px solid var(--hair); background: var(--ground); min-width: 0; }
